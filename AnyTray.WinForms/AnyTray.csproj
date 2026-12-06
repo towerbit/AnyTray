@@ -33,10 +33,10 @@
 		<PackageReference Include="System.Management" Version="10.0.12" />
 	</ItemGroup>
 
-	<!-- 全框架统一使用：Newtonsoft.Json 读配置，MoonSharp 作为内嵌 Lua 引擎（纯托管、无原生依赖） -->
+	<!-- 全框架统一使用：Newtonsoft.Json 读配置，Jint 作为内嵌 JS 引擎 -->
 	<ItemGroup>
 		<PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
-		<PackageReference Include="MoonSharp" Version="2.0.0" />
+		<PackageReference Include="Jint" Version="4.18.2" />
 	</ItemGroup>
 
 	<ItemGroup>
