@@ -58,9 +58,10 @@ AnyTray.exe D:\cfg\myapp.json        # 另一个实例，管另一个服务
 | `WorkingDirectory` | 工作目录，留空用程序目录 |
 | `CreateNoWindow` | 是否隐藏窗口 |
 | `Port` | 服务监听端口：用于按端口停服务（`netstat` 找 PID）及 URL 兜底 |
-| `UrlSource` | URL 发现方式：`Console` / `Fixed` / `None` |
+| `UrlSource` | URL 发现方式：`Console` / `Hook` / `Fixed` / `None` |
 | `UrlRegex` | `Console` 模式下从 stdout 提取 URL 的正则 |
 | `UrlFixed` | `Fixed` 模式下的固定 URL，可含 `{Port}` |
+| `UrlHook` | `Hook` 模式下的脚本配置，见下文 |
 
 `Browser` —— 前台界面：
 
@@ -71,11 +72,48 @@ AnyTray.exe D:\cfg\myapp.json        # 另一个实例，管另一个服务
 | `StartUrl` | 覆盖打开地址，留空则用服务发现/固定的 URL |
 | `ExtraArgs` | 附加给 Edge 的启动参数 |
 
-### URL 发现的三种方式
+### URL 发现的四种方式
 
-- `Console`（默认）：后台读服务 stdout，用 `UrlRegex` 匹配 URL，拿到后自动开窗。适合 dsh web 这种打印带 token 地址的程序。
+- `Console`（默认）：后台读服务 stdout，用 `UrlRegex` 匹配 URL，拿到后自动开窗。适合输出格式固定的程序。
+- `Hook`：把服务 stdout 交给外部脚本解析/拼接，适合地址动态生成、格式多变的情况（如 dsh）。见下文。
 - `Fixed`：直接用 `UrlFixed`，服务一启动就打开，不等控制台输出。
 - `None`：不自动开界面，只能手动点「打开窗口」。
+
+### Hook：用脚本解析控制台输出
+
+某些 WebApp（如 dsh）启动时会往控制台打印一条**动态生成、带鉴权 token** 的地址，正则写死了容易脆。Hook 模式把这件事交给脚本：
+
+- 脚本作为**长驻过滤器**启动，服务的 stdout 被逐行喂给脚本的 stdin。
+- 脚本解析到 URL 后，打印到 stdout（**必须以 `http://` 或 `https://` 开头，并 flush**）。
+- AnyTray 读到第一个这样的行就打开界面，随后终止脚本进程。
+- 脚本可通过环境变量拿到 `ANYTRAY_PORT`、`ANYTRAY_APP_ID`，便于自行拼接 URL。
+
+`UrlHook` 字段：
+
+| 字段 | 说明 |
+|---|---|
+| `FileName` | 执行的程序，如 `python`、`node`、`powershell`，或完整路径 |
+| `Arguments` | 参数，支持 `{Port}` 占位符，脚本路径写这里 |
+| `WorkingDirectory` | 工作目录，留空用程序目录 |
+| `TimeoutMs` | 等待脚本返回 URL 的超时（毫秒），超时仅提示不终止服务；0 不限 |
+
+示例（把 dsh 从 Console 改成 Hook）：
+
+```json
+"Service": {
+  "FileName": "cmd",
+  "Arguments": "/c dsh web --no-open --port {Port}",
+  "Port": 53080,
+  "UrlSource": "Hook",
+  "UrlHook": {
+    "FileName": "python",
+    "Arguments": "\"hooks/dsh_url.py\"",
+    "TimeoutMs": 15000
+  }
+}
+```
+
+工程里自带示例脚本 `hooks/dsh_url.py`：从 stdin 读行，正则抠出带 token 的地址并输出。你可按需改成自己的解析/拼接逻辑（比如控制台只给 token、由脚本用 `ANYTRAY_PORT` 拼完整 URL）。注意 Python 在管道模式下 stdout 默认带缓冲，脚本里要 `print(..., flush=True)`，否则 AnyTray 读不到。
 
 ## 使用
 

@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -23,6 +24,7 @@ namespace AnyTray.Services
         private readonly SynchronizationContext _uiContext;
         private readonly string _edgeAppIdPrefix;
         private CancellationTokenSource _readerCts;
+        private Process _hookProcess;   // URL 解析脚本（长驻过滤器）
 
         public event Action<string> Balloon; // message
 
@@ -85,6 +87,17 @@ namespace AnyTray.Services
                 {
                     Notify(DisplayName + " 服务已启动");
                 }
+                else if (svc.UrlSource.Equals("Hook", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Hook：启动脚本作为长驻过滤器，服务 stdout 喂给脚本 stdin
+                    _readerCts = new CancellationTokenSource();
+                    if (!StartHook(process, _readerCts.Token))
+                    {
+                        Notify(DisplayName + " URL 解析脚本启动失败");
+                        return false;
+                    }
+                    Notify(DisplayName + " 服务正在启动，等待脚本解析 URL...");
+                }
                 else
                 {
                     // Console：后台读取 stdout，匹配 URL 后回到 UI 线程打开窗口
@@ -94,23 +107,25 @@ namespace AnyTray.Services
                     {
                         ReadUrlFromConsole(process, token);
                     }, token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-                    // stderr 必须排空，否则缓冲区满会阻塞子进程
-                    Task.Factory.StartNew(() =>
-                    {
-                        try
-                        {
-                            string err;
-                            while (!token.IsCancellationRequested && !process.HasExited)
-                            {
-                                err = process.StandardError.ReadLine();
-                                if (err == null) break;
-                                Debug.Print(DisplayName + "[err]: " + err);
-                            }
-                        }
-                        catch { }
-                    }, token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
                     Notify(DisplayName + " 服务正在启动，请稍候...");
                 }
+
+                // stderr 必须排空，否则缓冲区满会阻塞子进程（所有模式通用）
+                var errToken = _readerCts.Token;
+                Task.Factory.StartNew(() =>
+                {
+                    try
+                    {
+                        string err;
+                        while (!errToken.IsCancellationRequested && !process.HasExited)
+                        {
+                            err = process.StandardError.ReadLine();
+                            if (err == null) break;
+                            Debug.Print(DisplayName + "[err]: " + err);
+                        }
+                    }
+                    catch { }
+                }, errToken, TaskCreationOptions.LongRunning, TaskScheduler.Default);
                 return true;
             }
             catch (Exception ex)
@@ -139,17 +154,151 @@ namespace AnyTray.Services
                     if (m.Success)
                     {
                         string url = m.Value.Trim().TrimEnd('。', ',', ';', ')', ']');
-                        AppUrl = url;
-                        _uiContext.Post(delegate
-                        {
-                            Notify(DisplayName + " 服务已就绪");
-                            OpenWindow();
-                        }, null);
+                        OnUrlFound(url);
                         break;
                     }
                 }
             }
             catch { }
+        }
+
+        /// <summary>
+        /// 启动 URL 解析脚本作为长驻过滤器：服务 stdout → 脚本 stdin；脚本 stdout → URL。
+        /// 脚本输出以 http(s):// 开头的行即视为前台 URL；环境变量携带端口与 appId。
+        /// </summary>
+        private bool StartHook(Process serviceProcess, CancellationToken token)
+        {
+            var hook = Config.Service.UrlHook;
+            if (hook == null || string.IsNullOrWhiteSpace(hook.FileName))
+            {
+                Notify(DisplayName + " Hook 未配置 FileName");
+                return false;
+            }
+
+            string args = ReplacePort(hook.Arguments, Config.Service.Port);
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = hook.FileName,
+                    Arguments = args,
+                    WorkingDirectory = string.IsNullOrWhiteSpace(hook.WorkingDirectory)
+                        ? AppDomain.CurrentDomain.BaseDirectory
+                        : hook.WorkingDirectory,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardInput = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+                psi.EnvironmentVariables["ANYTRAY_PORT"] = Config.Service.Port.ToString();
+                psi.EnvironmentVariables["ANYTRAY_APP_ID"] = AppId;
+
+                var hookProc = new Process { StartInfo = psi, EnableRaisingEvents = true };
+                hookProc.Start();
+                _hookProcess = hookProc;
+
+                // 读脚本 stdout：第一个 http(s):// 行作为 URL
+                Task.Factory.StartNew(() =>
+                {
+                    try
+                    {
+                        string line;
+                        while (!token.IsCancellationRequested && !hookProc.HasExited)
+                        {
+                            line = hookProc.StandardOutput.ReadLine();
+                            if (line == null) break;
+                            string s = line.Trim();
+                            Debug.Print(DisplayName + "[hook]: " + s);
+                            if (s.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                                s.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                            {
+                                OnUrlFound(s.TrimEnd('。', ',', ';', ')', ']'));
+                                break;
+                            }
+                        }
+                    }
+                    catch { }
+                }, token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+                // 排空脚本 stderr，避免缓冲区满阻塞
+                Task.Factory.StartNew(() =>
+                {
+                    try
+                    {
+                        string err;
+                        while (!token.IsCancellationRequested && !hookProc.HasExited)
+                        {
+                            err = hookProc.StandardError.ReadLine();
+                            if (err == null) break;
+                            Debug.Print(DisplayName + "[hook-err]: " + err);
+                        }
+                    }
+                    catch { }
+                }, token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+                // 把服务 stdout 逐行喂给脚本 stdin
+                Task.Factory.StartNew(() =>
+                {
+                    try
+                    {
+                        string line;
+                        while (!token.IsCancellationRequested && !serviceProcess.HasExited)
+                        {
+                            line = serviceProcess.StandardOutput.ReadLine();
+                            if (line == null) break;
+                            Debug.Print(DisplayName + ": " + line);
+                            hookProc.StandardInput.WriteLine(line);
+                            hookProc.StandardInput.Flush();
+                        }
+                    }
+                    catch { }
+                    finally
+                    {
+                        try { hookProc.StandardInput.Close(); } catch { }
+                    }
+                }, token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+                // 超时提示（仅提示，不终止服务）
+                int timeout = hook.TimeoutMs;
+                if (timeout > 0)
+                {
+                    Task.Factory.StartNew(() =>
+                    {
+                        try
+                        {
+                            token.WaitHandle.WaitOne(timeout);
+                            if (string.IsNullOrEmpty(AppUrl) && !token.IsCancellationRequested)
+                                Notify(DisplayName + " 脚本在 " + timeout + "ms 内未返回 URL");
+                        }
+                        catch { }
+                    }, token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Notify(DisplayName + " Hook 启动失败：" + ex.Message);
+                return false;
+            }
+        }
+
+        private void OnUrlFound(string url)
+        {
+            AppUrl = url;
+            _uiContext.Post(delegate
+            {
+                Notify(DisplayName + " 服务已就绪");
+                OpenWindow();
+            }, null);
+        }
+
+        private void KillHook()
+        {
+            if (_hookProcess == null) return;
+            try { if (!_hookProcess.HasExited) _hookProcess.Kill(); } catch { }
+            try { _hookProcess.Dispose(); } catch { }
+            _hookProcess = null;
         }
 
         /// <summary>通过端口查找并终止监听进程（node 等），兼容 cmd /c 启动方式</summary>
@@ -205,6 +354,7 @@ namespace AnyTray.Services
             {
                 try { _readerCts.Cancel(); } catch { }
             }
+            KillHook();
 
             Notify(killed
                 ? DisplayName + " 服务已停止"
@@ -281,6 +431,7 @@ namespace AnyTray.Services
                 try { _readerCts.Cancel(); } catch { }
                 try { _readerCts.Dispose(); } catch { }
             }
+            KillHook();
         }
 
         private static string ReplacePort(string s, int port)

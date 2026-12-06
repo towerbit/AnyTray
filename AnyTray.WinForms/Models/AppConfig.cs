@@ -72,7 +72,7 @@ namespace AnyTray.Models
         /// <summary>服务监听端口：用于停止服务（netstat 找 PID）和兜底 URL</summary>
         public int Port { get; set; } = 0;
 
-        /// <summary>URL 来源：Console（stdout 正则提取）| Fixed（固定 URL）| None（不打开）</summary>
+        /// <summary>URL 来源：Console（stdout 正则提取）| Hook（脚本解析 stdout）| Fixed（固定 URL）| None（不打开）</summary>
         public string UrlSource { get; set; } = "Console";
 
         /// <summary>Console 模式下从 stdout 提取 URL 的正则表达式</summary>
@@ -80,6 +80,29 @@ namespace AnyTray.Models
 
         /// <summary>Fixed 模式下的固定 URL，可含 {Port} 占位符</summary>
         public string UrlFixed { get; set; } = "";
+
+        /// <summary>Hook 模式下的脚本配置（UrlSource=Hook 时生效）</summary>
+        public HookConfig UrlHook { get; set; } = new HookConfig();
+    }
+
+    /// <summary>
+    /// URL 解析脚本配置：脚本作为长驻过滤器运行，服务 stdout 实时喂给它的 stdin，
+    /// 脚本解析/拼接出 URL 后打印到 stdout（取以 http(s):// 开头的行，需 flush）。
+    /// 环境变量 ANYTRAY_PORT / ANYTRAY_APP_ID 可用，便于拼接 URL。
+    /// </summary>
+    public class HookConfig
+    {
+        /// <summary>要执行的程序，如 python、node、powershell、cmd 或完整路径</summary>
+        public string FileName { get; set; } = "";
+
+        /// <summary>命令行参数，支持 {Port} 占位符；脚本路径可写在这里</summary>
+        public string Arguments { get; set; } = "";
+
+        /// <summary>工作目录，留空用程序所在目录</summary>
+        public string WorkingDirectory { get; set; } = "";
+
+        /// <summary>等待脚本返回 URL 的超时（毫秒），超时仅提示、不终止服务；0 表示不限</summary>
+        public int TimeoutMs { get; set; } = 15000;
     }
 
     /// <summary>
