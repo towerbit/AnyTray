@@ -21,6 +21,7 @@ namespace AnyTray
         private TrayConfig _config;
         private AppRuntime _runtime;
         private NotifyIcon _notifyIcon;
+        private Icon _trayIcon;   // 保持引用：气泡要用它的句柄，避免被 GC 回收
         private FileSystemWatcher _configWatcher;
         private CancellationTokenSource _pipeCts;
         private NamedPipeServerStream _pipeServer;
@@ -49,9 +50,10 @@ namespace AnyTray
 
         private void InitializeTray()
         {
+            _trayIcon = LoadIcon();
             _notifyIcon = new NotifyIcon
             {
-                Icon = LoadIcon(),
+                Icon = _trayIcon,
                 Text = DisplayName,
                 BalloonTipTitle = DisplayName,
                 Visible = true,
@@ -79,24 +81,27 @@ namespace AnyTray
 
         private Icon LoadIcon()
         {
+            // 不再使用嵌入资源，图标完全取自配置指定的 ico 文件
             string path = ConfigService.ResolveIconPath(_config.App.IconFile);
             if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
             {
                 try { return new Icon(path); }
-                catch (Exception ex) { Debug.Print("加载图标失败：" + ex.Message); }
+                catch (Exception ex) { Debug.Print("加载配置图标失败：" + ex.Message); }
             }
-            try
-            {
-                return new Icon(Assembly.GetExecutingAssembly()
-                    .GetManifestResourceStream("AnyTray.app.ico"));
-            }
-            catch { return SystemIcons.Application; }
+            return SystemIcons.Application;
         }
 
         private void OnBalloon(string message)
         {
             if (_notifyIcon == null) return;
-            _notifyIcon.ShowBalloonTip(_config.Settings.BalloonTipMs, "", message, ToolTipIcon.Info);
+            int ms = _config.Settings.BalloonTipMs;
+
+            // 优先用配置图标作为气泡图标；失败则回退到系统 Info 图标
+            if (_trayIcon != null &&
+                BalloonTipService.Show(_notifyIcon, _trayIcon.Handle, "", message, ms))
+                return;
+
+            _notifyIcon.ShowBalloonTip(ms, "", message, ToolTipIcon.Info);
         }
 
         private void RebuildMenu()
@@ -138,7 +143,8 @@ namespace AnyTray
                 var cfg = ConfigService.Load(ConfigService.ConfigPath);
                 _runtime.Dispose();
                 _config = cfg;
-                _notifyIcon.Icon = LoadIcon();
+                _trayIcon = LoadIcon();
+                _notifyIcon.Icon = _trayIcon;
                 BuildRuntime();
                 RebuildMenu();
                 OnBalloon("配置已重新加载");
@@ -244,6 +250,7 @@ namespace AnyTray
                 if (_configWatcher != null) { try { _configWatcher.Dispose(); } catch { } }
                 if (_runtime != null) { try { _runtime.Dispose(); } catch { } }
                 if (_notifyIcon != null) { try { _notifyIcon.Dispose(); } catch { } }
+                if (_trayIcon != null) { try { _trayIcon.Dispose(); } catch { } }
             }
             base.Dispose(disposing);
         }
