@@ -33,9 +33,10 @@
 		<PackageReference Include="System.Management" Version="10.0.12" />
 	</ItemGroup>
 
-	<!-- 全框架统一使用 Newtonsoft.Json 读取配置 -->
+	<!-- 全框架统一使用：Newtonsoft.Json 读配置，Jint 作为内嵌 JS 引擎 -->
 	<ItemGroup>
 		<PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+		<PackageReference Include="Jint" Version="4.18.2" />
 	</ItemGroup>
 
 	<ItemGroup>

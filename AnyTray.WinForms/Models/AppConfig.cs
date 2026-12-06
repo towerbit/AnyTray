@@ -86,20 +86,18 @@ namespace AnyTray.Models
     }
 
     /// <summary>
-    /// URL 解析脚本配置：脚本作为长驻过滤器运行，服务 stdout 实时喂给它的 stdin，
-    /// 脚本解析/拼接出 URL 后打印到 stdout（取以 http(s):// 开头的行，需 flush）。
-    /// 环境变量 ANYTRAY_PORT / ANYTRAY_APP_ID 可用，便于拼接 URL。
+    /// URL 解析脚本配置：用内嵌 JS 引擎（Jint）执行脚本。
+    /// 脚本需定义函数 parse(line) 返回 URL 字符串或 null；引擎复用同一实例，
+    /// 脚本可用全局变量跨行累积状态。引擎注入 PORT / APP_ID 全局供拼接 URL。
+    /// ScriptFile 与 Script 二选一（Script 非空则优先）。
     /// </summary>
     public class HookConfig
     {
-        /// <summary>要执行的程序，如 python、node、powershell、cmd 或完整路径</summary>
-        public string FileName { get; set; } = "";
+        /// <summary>JS 脚本文件路径（相对配置文件目录或绝对路径）</summary>
+        public string ScriptFile { get; set; } = "";
 
-        /// <summary>命令行参数，支持 {Port} 占位符；脚本路径可写在这里</summary>
-        public string Arguments { get; set; } = "";
-
-        /// <summary>工作目录，留空用程序所在目录</summary>
-        public string WorkingDirectory { get; set; } = "";
+        /// <summary>内联 JS 脚本，非空时优先于 ScriptFile</summary>
+        public string Script { get; set; } = "";
 
         /// <summary>等待脚本返回 URL 的超时（毫秒），超时仅提示、不终止服务；0 表示不限</summary>
         public int TimeoutMs { get; set; } = 15000;

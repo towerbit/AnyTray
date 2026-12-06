@@ -75,26 +75,25 @@ AnyTray.exe D:\cfg\myapp.json        # 另一个实例，管另一个服务
 ### URL 发现的四种方式
 
 - `Console`（默认）：后台读服务 stdout，用 `UrlRegex` 匹配 URL，拿到后自动开窗。适合输出格式固定的程序。
-- `Hook`：把服务 stdout 交给外部脚本解析/拼接，适合地址动态生成、格式多变的情况（如 dsh）。见下文。
+- `Hook`：用**内嵌 JS 引擎**执行脚本解析控制台输出，适合地址动态生成、格式多变的情况（如 dsh）。见下文。
 - `Fixed`：直接用 `UrlFixed`，服务一启动就打开，不等控制台输出。
 - `None`：不自动开界面，只能手动点「打开窗口」。
 
-### Hook：用脚本解析控制台输出
+### Hook：内嵌 JS 脚本解析控制台输出
 
-某些 WebApp（如 dsh）启动时会往控制台打印一条**动态生成、带鉴权 token** 的地址，正则写死了容易脆。Hook 模式把这件事交给脚本：
+某些 WebApp（如 dsh）启动时会往控制台打印一条**动态生成、带鉴权 token** 的地址，正则写死了容易脆。Hook 模式用**内嵌的 Jint JavaScript 引擎**（纯托管 DLL，随程序分发，**无需 python / node 等外部依赖**）执行一段 JS 来解析：
 
-- 脚本作为**长驻过滤器**启动，服务的 stdout 被逐行喂给脚本的 stdin。
-- 脚本解析到 URL 后，打印到 stdout（**必须以 `http://` 或 `https://` 开头，并 flush**）。
-- AnyTray 读到第一个这样的行就打开界面，随后终止脚本进程。
-- 脚本可通过环境变量拿到 `ANYTRAY_PORT`、`ANYTRAY_APP_ID`，便于自行拼接 URL。
+- 脚本定义函数 `parse(line)`：入参是控制台输出的一行；解析出 URL 就返回以 `http://` 或 `https://` 开头的字符串，否则返回 `null`。
+- 引擎实例长期复用，脚本可用**全局变量跨行保存状态**（如先记住 token、再在后续行拼 URL）。
+- 引擎注入全局 `PORT`（端口，数字）和 `APP_ID`（应用 id），便于拼接。
+- 任意一个 `parse` 调用返回 URL 即打开界面。
 
 `UrlHook` 字段：
 
 | 字段 | 说明 |
 |---|---|
-| `FileName` | 执行的程序，如 `python`、`node`、`powershell`，或完整路径 |
-| `Arguments` | 参数，支持 `{Port}` 占位符，脚本路径写这里 |
-| `WorkingDirectory` | 工作目录，留空用程序目录 |
+| `ScriptFile` | JS 脚本文件路径（相对配置文件目录或绝对路径） |
+| `Script` | 内联 JS 脚本，非空时优先于 `ScriptFile` |
 | `TimeoutMs` | 等待脚本返回 URL 的超时（毫秒），超时仅提示不终止服务；0 不限 |
 
 示例（把 dsh 从 Console 改成 Hook）：
@@ -106,14 +105,15 @@ AnyTray.exe D:\cfg\myapp.json        # 另一个实例，管另一个服务
   "Port": 53080,
   "UrlSource": "Hook",
   "UrlHook": {
-    "FileName": "python",
-    "Arguments": "\"hooks/dsh_url.py\"",
+    "ScriptFile": "hooks/dsh_url.js",
     "TimeoutMs": 15000
   }
 }
 ```
 
-工程里自带示例脚本 `hooks/dsh_url.py`：从 stdin 读行，正则抠出带 token 的地址并输出。你可按需改成自己的解析/拼接逻辑（比如控制台只给 token、由脚本用 `ANYTRAY_PORT` 拼完整 URL）。注意 Python 在管道模式下 stdout 默认带缓冲，脚本里要 `print(..., flush=True)`，否则 AnyTray 读不到。
+工程里自带示例脚本 `hooks/dsh_url.js`：用正则从控制台行里抠出带 token 的地址并返回；文件末尾还附了「跨行拼接」示例（控制台只给 token 时，脚本用 `PORT` 全局拼完整 URL）。也可把 JS 直接写进 `Script` 字段，不落地文件。
+
+脚本是标准 JavaScript（Jint 支持 ES5.1 + 部分新特性）。脚本加载或语法错误会在气泡里提示；`parse` 抛异常会被忽略，不影响服务运行。
 
 ## 使用
 
