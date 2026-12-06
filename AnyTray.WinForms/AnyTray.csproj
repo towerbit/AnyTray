@@ -1,0 +1,49 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+		<OutputType>WinExe</OutputType>
+		<RootNamespace>AnyTray</RootNamespace>
+		<AssemblyName>AnyTray</AssemblyName>
+		<ApplicationIcon>app.ico</ApplicationIcon>
+		<StartupObject>AnyTray.Program</StartupObject>
+		<UseWindowsForms>true</UseWindowsForms>
+
+		<!-- 多目标框架：与 DshTray 保持一致 -->
+		<TargetFrameworks>net8.0-windows;net10.0-windows;net462</TargetFrameworks>
+		<LangVersion>latest</LangVersion>
+
+		<!-- 禁用 SDK 自动生成 AssemblyInfo，版本信息手写 -->
+		<GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+		<NoWarn>$(NoWarn);CA1416;CS8618;CS8602;CS8604;CS8601;CS8603</NoWarn>
+	</PropertyGroup>
+
+	<PropertyGroup Condition="'$(TargetFramework)' == 'net462'">
+		<LangVersion>7.3</LangVersion>
+	</PropertyGroup>
+
+	<ItemGroup Condition="'$(TargetFramework)' == 'net462'">
+		<Reference Include="System" />
+		<Reference Include="System.Core" />
+		<Reference Include="System.Drawing" />
+		<Reference Include="System.Management" />
+		<Reference Include="System.Windows.Forms" />
+		<Reference Include="Microsoft.CSharp" />
+	</ItemGroup>
+
+	<ItemGroup Condition="'$(TargetFramework)' != 'net462'">
+		<PackageReference Include="System.Management" Version="10.0.12" />
+	</ItemGroup>
+
+	<!-- 全框架统一使用 Newtonsoft.Json 读取配置 -->
+	<ItemGroup>
+		<PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<EmbeddedResource Include="app.ico" />
+		<None Update="appsettings.json">
+			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+		</None>
+	</ItemGroup>
+
+</Project>
