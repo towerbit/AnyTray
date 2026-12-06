@@ -1,24 +1,25 @@
 using System;
 using System.IO;
 using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
 using AnyTray.Models;
 
 namespace AnyTray.Services
 {
     /// <summary>
-    /// 负责加载 appsettings.json、校验配置、生成默认配置。
-    /// 配置文件与 exe 同目录；也支持通过命令行参数指定路径。
+    /// 加载 appsettings.json、校验配置、生成默认配置。
+    /// 一个配置文件对应一个实例，互斥体/管道名按 App.Id 派生以支持多实例并存。
     /// </summary>
     public static class ConfigService
     {
         public static string ConfigPath { get; private set; } = "";
+        public static string ConfigDir { get; private set; } = "";
 
         public static TrayConfig Load(string explicitPath)
         {
             ConfigPath = !string.IsNullOrWhiteSpace(explicitPath)
                 ? Path.GetFullPath(explicitPath)
                 : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "appsettings.json");
+            ConfigDir = Path.GetDirectoryName(ConfigPath) ?? AppDomain.CurrentDomain.BaseDirectory;
 
             if (!File.Exists(ConfigPath))
             {
@@ -42,44 +43,61 @@ namespace AnyTray.Services
             return cfg;
         }
 
-        /// <summary>相对 exe 目录解析图标路径</summary>
+        /// <summary>相对配置文件目录解析图标路径</summary>
         public static string ResolveIconPath(string iconFile)
         {
-            if (string.IsNullOrWhiteSpace(iconFile))
-                return "";
-            if (Path.IsPathRooted(iconFile))
-                return iconFile;
-            return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, iconFile);
+            if (string.IsNullOrWhiteSpace(iconFile)) return "";
+            if (Path.IsPathRooted(iconFile)) return iconFile;
+            return Path.Combine(ConfigDir, iconFile);
+        }
+
+        /// <summary>互斥体名：显式配置优先，否则按 App.Id 派生（保证多实例互不干扰）</summary>
+        public static string GetMutexName(TrayConfig cfg)
+        {
+            if (!string.IsNullOrWhiteSpace(cfg.Settings.MutexName))
+                return cfg.Settings.MutexName;
+            return "AnyTray_" + Sanitize(cfg.App.Id) + "_SingleInstance";
+        }
+
+        /// <summary>管道名：显式配置优先，否则按 App.Id 派生</summary>
+        public static string GetPipeName(TrayConfig cfg)
+        {
+            if (!string.IsNullOrWhiteSpace(cfg.Settings.PipeName))
+                return cfg.Settings.PipeName;
+            return "AnyTray_" + Sanitize(cfg.App.Id) + "_OpenWindow_Pipe";
+        }
+
+        private static string Sanitize(string id)
+        {
+            string s = "";
+            foreach (char c in string.IsNullOrWhiteSpace(id) ? "app" : id)
+            {
+                if (char.IsLetterOrDigit(c) || c == '-' || c == '_') s += c;
+                else s += '_';
+            }
+            return s;
         }
 
         private static void Validate(TrayConfig cfg)
         {
             if (cfg.Settings == null) cfg.Settings = new TraySettings();
-            if (cfg.Apps == null) cfg.Apps = new System.Collections.Generic.List<AppConfig>();
-
-            var seen = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var app in cfg.Apps)
-            {
-                if (app == null) continue;
-                if (string.IsNullOrWhiteSpace(app.Id))
-                    throw new InvalidDataException("存在未设置 Id 的应用配置。");
-                if (!seen.Add(app.Id))
-                    throw new InvalidDataException("应用 Id 重复：" + app.Id);
-                if (string.IsNullOrWhiteSpace(app.Name)) app.Name = app.Id;
-                if (app.Service == null) app.Service = new ServiceConfig();
-                if (app.Browser == null) app.Browser = new BrowserConfig();
-            }
+            if (cfg.App == null) cfg.App = new AppConfig();
+            if (string.IsNullOrWhiteSpace(cfg.App.Id))
+                throw new InvalidDataException("应用 Id 不能为空。");
+            if (string.IsNullOrWhiteSpace(cfg.App.Name)) cfg.App.Name = cfg.App.Id;
+            if (cfg.App.Service == null) cfg.App.Service = new ServiceConfig();
+            if (cfg.App.Browser == null) cfg.App.Browser = new BrowserConfig();
         }
 
         private static string CreateDefault(string path)
         {
             var sample = new TrayConfig();
-            sample.Apps.Add(new AppConfig
+            sample.App = new AppConfig
             {
                 Id = "dsh",
                 Name = "DeepSeek Harness",
-                Enabled = true,
                 AutoStart = true,
+                IconFile = "",
                 Service = new ServiceConfig
                 {
                     FileName = "cmd",
@@ -89,14 +107,14 @@ namespace AnyTray.Services
                     UrlRegex = @"http://127\.0\.0\.1:[^\s]+\?token=[^\s]+"
                 },
                 Browser = new BrowserConfig { Mode = "EdgePwa" }
-            });
+            };
 
             var dir = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
                 Directory.CreateDirectory(dir);
 
             File.WriteAllText(path, JsonConvert.SerializeObject(sample, Formatting.Indented));
-            return "\n（已写入示例配置，请按实际情况修改后重启程序。）";
+            return "\n（已写入默认模板，请按实际情况修改后重启程序。）";
         }
     }
 }

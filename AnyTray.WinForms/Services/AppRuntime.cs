@@ -21,14 +21,16 @@ namespace AnyTray.Services
 
         // UI 线程上下文，StartDsh 里的异步读取完成后用 Post 回到 UI 更新
         private readonly SynchronizationContext _uiContext;
+        private readonly string _edgeAppIdPrefix;
         private CancellationTokenSource _readerCts;
 
         public event Action<string> Balloon; // message
 
-        public AppRuntime(AppConfig config, SynchronizationContext uiContext)
+        public AppRuntime(AppConfig config, SynchronizationContext uiContext, string edgeAppIdPrefix)
         {
             Config = config;
             _uiContext = uiContext ?? new SynchronizationContext();
+            _edgeAppIdPrefix = string.IsNullOrWhiteSpace(edgeAppIdPrefix) ? "anytray-" : edgeAppIdPrefix;
         }
 
         public string DisplayName { get { return string.IsNullOrEmpty(Config.Name) ? Config.Id : Config.Name; } }
@@ -38,7 +40,7 @@ namespace AnyTray.Services
             get
             {
                 if (!string.IsNullOrWhiteSpace(Config.Browser.AppId)) return Config.Browser.AppId;
-                return "anytray-" + Config.Id;
+                return _edgeAppIdPrefix + Config.Id;
             }
         }
 

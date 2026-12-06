@@ -19,6 +19,7 @@ namespace AnyTray
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
+            // 参数0：配置文件路径（留空则用 exe 同目录的 appsettings.json）
             string configPath = (args != null && args.Length > 0) ? args[0] : "";
             TrayConfig cfg;
             try
@@ -32,11 +33,13 @@ namespace AnyTray
                 return;
             }
 
-            // 第二个实例：把请求（可带 appId）通过管道发给已运行实例后退出
-            string requestAppId = (args != null && args.Length > 1) ? args[1] : "";
-            if (!AcquireSingleInstance(cfg.Settings.MutexName))
+            string mutexName = ConfigService.GetMutexName(cfg);
+            string pipeName = ConfigService.GetPipeName(cfg);
+
+            // 同一配置（同一 App.Id）的第二实例：通知已运行实例开窗后退出
+            if (!AcquireSingleInstance(mutexName))
             {
-                SendOpenRequest(cfg.Settings.PipeName, requestAppId);
+                SendOpenRequest(pipeName);
                 return;
             }
 
@@ -46,11 +49,10 @@ namespace AnyTray
         private static bool AcquireSingleInstance(string name)
         {
             if (string.IsNullOrWhiteSpace(name)) name = "AnyTray_SingleInstance";
-            string fullName = "Global\\" + name;
             bool createdNew;
             try
             {
-                _mutex = new Mutex(true, fullName, out createdNew);
+                _mutex = new Mutex(true, "Global\\" + name, out createdNew);
             }
             catch (UnauthorizedAccessException)
             {
@@ -60,7 +62,7 @@ namespace AnyTray
             return createdNew;
         }
 
-        private static void SendOpenRequest(string pipeName, string appId)
+        private static void SendOpenRequest(string pipeName)
         {
             if (string.IsNullOrWhiteSpace(pipeName)) pipeName = "AnyTray_OpenWindow_Pipe";
             try
@@ -70,7 +72,7 @@ namespace AnyTray
                     client.Connect(3000);
                     using (var writer = new StreamWriter(client) { AutoFlush = true })
                     {
-                        writer.Write(appId ?? "");
+                        writer.Write("OPEN");
                     }
                 }
             }

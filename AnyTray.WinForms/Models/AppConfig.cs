@@ -1,14 +1,13 @@
-using System.Collections.Generic;
-
 namespace AnyTray.Models
 {
     /// <summary>
-    /// 根配置，对应 appsettings.json
+    /// 根配置，对应 appsettings.json。
+    /// 一个配置文件 = 一个 AnyTray 实例 = 一个 WebApp（winsw 风格）。
     /// </summary>
     public class TrayConfig
     {
         public TraySettings Settings { get; set; } = new TraySettings();
-        public List<AppConfig> Apps { get; set; } = new List<AppConfig>();
+        public AppConfig App { get; set; } = new AppConfig();
     }
 
     /// <summary>
@@ -16,22 +15,19 @@ namespace AnyTray.Models
     /// </summary>
     public class TraySettings
     {
-        /// <summary>单实例互斥体名称（会加 Global\ 前缀）</summary>
-        public string MutexName { get; set; } = "AnyTray_SingleInstance";
+        /// <summary>单实例互斥体名（自动加 Global\ 前缀）；留空则按 App.Id 自动生成，使多实例并存</summary>
+        public string MutexName { get; set; } = "";
 
-        /// <summary>命名管道名称，用于第二实例通知已运行实例打开窗口</summary>
-        public string PipeName { get; set; } = "AnyTray_OpenWindow_Pipe";
+        /// <summary>命名管道名；留空则按 App.Id 自动生成</summary>
+        public string PipeName { get; set; } = "";
 
         /// <summary>Edge PWA 的 --app-id 前缀，最终 id = 前缀 + App.Id</summary>
         public string EdgeAppIdPrefix { get; set; } = "anytray-";
 
-        /// <summary>气泡提示默认时长（毫秒）</summary>
+        /// <summary>气泡提示时长（毫秒）</summary>
         public int BalloonTipMs { get; set; } = 3000;
 
-        /// <summary>从服务控制台读取 URL 的最长等待时间（毫秒）</summary>
-        public int ServiceStartupTimeoutMs { get; set; } = 30000;
-
-        /// <summary>修改配置文件后是否提示重新加载</summary>
+        /// <summary>配置文件变更后是否提示重启</summary>
         public bool WatchConfigFile { get; set; } = true;
     }
 
@@ -40,20 +36,17 @@ namespace AnyTray.Models
     /// </summary>
     public class AppConfig
     {
-        /// <summary>唯一标识，用于命令行 / 管道消息指定打开哪个应用</summary>
-        public string Id { get; set; } = "";
+        /// <summary>唯一标识，用于生成互斥体名/管道名/app-id，建议填写</summary>
+        public string Id { get; set; } = "app";
 
-        /// <summary>托盘菜单显示名称</summary>
+        /// <summary>托盘菜单与气泡提示中显示的名称</summary>
         public string Name { get; set; } = "";
 
-        /// <summary>是否启用（禁用的应用不出现在菜单、不启动）</summary>
-        public bool Enabled { get; set; } = true;
-
-        /// <summary>启动托盘时是否自动启动该服务并打开界面</summary>
-        public bool AutoStart { get; set; } = false;
-
-        /// <summary>可选图标文件路径（相对配置目录），留空用默认图标</summary>
+        /// <summary>托盘图标文件路径（相对配置文件目录），留空用内置图标</summary>
         public string IconFile { get; set; } = "";
+
+        /// <summary>程序启动时是否自动启动服务并打开界面</summary>
+        public bool AutoStart { get; set; } = false;
 
         public ServiceConfig Service { get; set; } = new ServiceConfig();
         public BrowserConfig Browser { get; set; } = new BrowserConfig();
@@ -79,7 +72,7 @@ namespace AnyTray.Models
         /// <summary>服务监听端口：用于停止服务（netstat 找 PID）和兜底 URL</summary>
         public int Port { get; set; } = 0;
 
-        /// <summary>URL 来源：Console（从 stdout 正则提取）| Fixed（固定 URL）| None（不打开）</summary>
+        /// <summary>URL 来源：Console（stdout 正则提取）| Fixed（固定 URL）| None（不打开）</summary>
         public string UrlSource { get; set; } = "Console";
 
         /// <summary>Console 模式下从 stdout 提取 URL 的正则表达式</summary>

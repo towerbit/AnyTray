@@ -13,43 +13,38 @@ using AnyTray.Services;
 namespace AnyTray
 {
     /// <summary>
-    /// 托盘主体：根据配置动态生成菜单，调度各 AppRuntime。
-    /// 支持命名管道接收第二实例的"打开窗口"请求（可指定 appId）。
+    /// 托盘主体（单应用 / winsw 风格）：一个实例只调度配置中的一个 WebApp。
+    /// 托盘图标取自配置 IconFile，菜单只针对当前服务，命名管道接收第二实例的开窗请求。
     /// </summary>
     public class AnyTrayApp : ApplicationContext
     {
         private TrayConfig _config;
+        private AppRuntime _runtime;
         private NotifyIcon _notifyIcon;
-        private System.Collections.Generic.List<AppRuntime> _runtimes;
+        private FileSystemWatcher _configWatcher;
         private CancellationTokenSource _pipeCts;
         private NamedPipeServerStream _pipeServer;
+        private readonly SynchronizationContext _uiContext;
 
         public AnyTrayApp(TrayConfig config)
         {
             _config = config;
-            // 构造发生在 UI 线程，显式建立 WinForms 同步上下文，确保异步回调能回到 UI 线程
+            // 构造发生在 UI 线程，显式建立 WinForms 同步上下文，确保异步回调回到 UI 线程
             _uiContext = new WindowsFormsSynchronizationContext();
-            BuildRuntimes();
+
+            BuildRuntime();
             InitializeTray();
             StartPipeServer();
+            WatchConfig();
 
-            foreach (var rt in _runtimes)
-            {
-                if (rt.Config.Enabled && rt.Config.AutoStart)
-                    rt.StartService();
-            }
+            if (_config.App.AutoStart)
+                _runtime.StartService();
         }
 
-        private void BuildRuntimes()
+        private void BuildRuntime()
         {
-            _runtimes = new System.Collections.Generic.List<AppRuntime>();
-            foreach (var app in _config.Apps)
-            {
-                if (app == null || !app.Enabled) continue;
-                var rt = new AppRuntime(app, _uiContext);
-                rt.Balloon += OnBalloon;
-                _runtimes.Add(rt);
-            }
+            _runtime = new AppRuntime(_config.App, _uiContext, _config.Settings.EdgeAppIdPrefix);
+            _runtime.Balloon += OnBalloon;
         }
 
         private void InitializeTray()
@@ -57,17 +52,19 @@ namespace AnyTray
             _notifyIcon = new NotifyIcon
             {
                 Icon = LoadIcon(),
-                BalloonTipTitle = _appTitle,
+                Text = DisplayName,
+                BalloonTipTitle = DisplayName,
                 Visible = true,
                 ContextMenuStrip = new ContextMenuStrip()
             };
-            _notifyIcon.DoubleClick += (s, e) =>
-            {
-                var first = FirstRuntime();
-                if (first != null) first.OpenWindow();
-            };
+            _notifyIcon.DoubleClick += (s, e) => _runtime.OpenWindow();
             _notifyIcon.ContextMenuStrip.Opening += Menu_Opening;
             RebuildMenu();
+        }
+
+        private string DisplayName
+        {
+            get { return string.IsNullOrEmpty(_config.App.Name) ? _config.App.Id : _config.App.Name; }
         }
 
         private static string _appTitle = GetAppTitle();
@@ -76,22 +73,24 @@ namespace AnyTray
         {
             object[] attrs = Assembly.GetExecutingAssembly()
                 .GetCustomAttributes(typeof(AssemblyTitleAttribute), false);
-            if (attrs.Length > 0)
-                return ((AssemblyTitleAttribute)attrs[0]).Title;
+            if (attrs.Length > 0) return ((AssemblyTitleAttribute)attrs[0]).Title;
             return "AnyTray";
         }
 
         private Icon LoadIcon()
         {
+            string path = ConfigService.ResolveIconPath(_config.App.IconFile);
+            if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+            {
+                try { return new Icon(path); }
+                catch (Exception ex) { Debug.Print("加载图标失败：" + ex.Message); }
+            }
             try
             {
                 return new Icon(Assembly.GetExecutingAssembly()
                     .GetManifestResourceStream("AnyTray.app.ico"));
             }
-            catch
-            {
-                return SystemIcons.Application;
-            }
+            catch { return SystemIcons.Application; }
         }
 
         private void OnBalloon(string message)
@@ -100,63 +99,21 @@ namespace AnyTray
             _notifyIcon.ShowBalloonTip(_config.Settings.BalloonTipMs, "", message, ToolTipIcon.Info);
         }
 
-        private AppRuntime FirstRuntime()
-        {
-            foreach (var rt in _runtimes)
-                if (rt.Config.Enabled) return rt;
-            return null;
-        }
-
-        private AppRuntime FindRuntime(string id)
-        {
-            if (string.IsNullOrWhiteSpace(id)) return null;
-            foreach (var rt in _runtimes)
-                if (string.Equals(rt.Config.Id, id, StringComparison.OrdinalIgnoreCase))
-                    return rt;
-            return null;
-        }
-
-        /// <summary>每次打开菜单前重建，以反映实时运行状态</summary>
         private void RebuildMenu()
         {
             var menu = _notifyIcon.ContextMenuStrip;
             menu.Items.Clear();
 
-            // 各应用子菜单
-            foreach (var rt in _runtimes)
+            menu.Items.Add("打开窗口", null, (s, e) => _runtime.OpenWindow());
+            menu.Items.Add(_runtime.IsServiceRunning ? "停止服务" : "启动服务", null, (s, e) =>
             {
-                string status = rt.IsServiceRunning ? "●" : "○";
-                var item = new ToolStripMenuItem(status + " " + rt.DisplayName);
-                item.DropDownItems.Add("打开窗口", null, (s, e) => rt.OpenWindow());
-                item.DropDownItems.Add(rt.IsServiceRunning ? "停止服务" : "启动服务", null, (s, e) =>
-                {
-                    if (rt.IsServiceRunning) rt.StopService(); else rt.StartService();
-                    RebuildMenu();
-                });
-                item.DropDownItems.Add("重启服务", null, (s, e) => { rt.RestartService(); RebuildMenu(); });
-                item.DropDownItems.Add(new ToolStripSeparator());
-                item.DropDownItems.Add("清除缓存", null, (s, e) => rt.ClearCache());
-                menu.Items.Add(item);
-            }
-
-            if (_runtimes.Count > 0) menu.Items.Add(new ToolStripSeparator());
-
-            menu.Items.Add("打开默认窗口", null, (s, e) =>
-            {
-                var first = FirstRuntime();
-                if (first != null) first.OpenWindow();
-            });
-            menu.Items.Add("全部启动", null, (s, e) =>
-            {
-                foreach (var rt in _runtimes) rt.StartService();
+                if (_runtime.IsServiceRunning) _runtime.StopService();
+                else _runtime.StartService();
                 RebuildMenu();
             });
-            menu.Items.Add("全部停止", null, (s, e) =>
-            {
-                foreach (var rt in _runtimes) rt.StopService();
-                RebuildMenu();
-            });
+            menu.Items.Add("重启服务", null, (s, e) => { _runtime.RestartService(); RebuildMenu(); });
             menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("清除缓存", null, (s, e) => _runtime.ClearCache());
             menu.Items.Add("重新加载配置", null, (s, e) => ReloadConfig());
             menu.Items.Add("关于", null, (s, e) => ShowAbout());
             menu.Items.Add(new ToolStripSeparator());
@@ -165,34 +122,24 @@ namespace AnyTray
 
         private void Menu_Opening(object sender, System.ComponentModel.CancelEventArgs e)
         {
-            // 刷新状态标记（○/●）与启动/停止文案
+            // 刷新状态标记与启动/停止文案
             var menu = sender as ContextMenuStrip;
-            if (menu == null) return;
-            int idx = 0;
-            foreach (var rt in _runtimes)
-            {
-                if (idx >= menu.Items.Count) break;
-                var item = menu.Items[idx] as ToolStripMenuItem;
-                if (item == null) { idx++; continue; }
-                bool running = rt.IsServiceRunning;
-                item.Text = (running ? "● " : "○ ") + rt.DisplayName;
-                if (item.DropDownItems.Count >= 2)
-                {
-                    var toggle = item.DropDownItems[1];
-                    if (toggle != null) toggle.Text = running ? "停止服务" : "启动服务";
-                }
-                idx++;
-            }
+            if (menu == null || menu.Items.Count < 2) return;
+            bool running = _runtime.IsServiceRunning;
+            _notifyIcon.Text = DisplayName + (running ? "（运行中）" : "（已停止）");
+            menu.Items[0].Text = (running ? "● " : "○ ") + "打开窗口";
+            menu.Items[1].Text = running ? "停止服务" : "启动服务";
         }
 
         private void ReloadConfig()
         {
             try
             {
-                var cfg = ConfigService.Load("");
-                foreach (var rt in _runtimes) rt.Dispose();
+                var cfg = ConfigService.Load(ConfigService.ConfigPath);
+                _runtime.Dispose();
                 _config = cfg;
-                BuildRuntimes();
+                _notifyIcon.Icon = LoadIcon();
+                BuildRuntime();
                 RebuildMenu();
                 OnBalloon("配置已重新加载");
             }
@@ -202,34 +149,47 @@ namespace AnyTray
             }
         }
 
+        private void WatchConfig()
+        {
+            if (!_config.Settings.WatchConfigFile) return;
+            try
+            {
+                _configWatcher = new FileSystemWatcher(ConfigService.ConfigDir,
+                    Path.GetFileName(ConfigService.ConfigPath));
+                _configWatcher.NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName;
+                _configWatcher.Changed += (s, e) =>
+                {
+                    _uiContext.Post(delegate
+                    {
+                        OnBalloon("配置文件已变更，点托盘菜单『重新加载配置』生效");
+                    }, null);
+                };
+                _configWatcher.EnableRaisingEvents = true;
+            }
+            catch { }
+        }
+
         private void ShowAbout()
         {
             var version = Assembly.GetExecutingAssembly().GetName().Version;
             var sb = new System.Text.StringBuilder();
             sb.AppendLine("AnyTray " + version);
-            sb.AppendLine("通用 WebApp 托盘调度工具");
+            sb.AppendLine("通用 WebApp 托盘调度工具（单应用模式）");
             sb.AppendLine();
-            sb.AppendLine("配置文件：" + ConfigService.ConfigPath);
-            sb.AppendLine("已加载应用：" + _runtimes.Count + " 个");
+            sb.AppendLine("配置：" + ConfigService.ConfigPath);
+            sb.AppendLine("应用：" + DisplayName + "（Id: " + _config.App.Id + "）");
             _notifyIcon.ShowBalloonTip(8000, "", sb.ToString().Trim(), ToolTipIcon.Info);
         }
 
         private void ExitApp()
         {
-            foreach (var rt in _runtimes)
-            {
-                rt.StopService();
-                rt.CloseWindow();
-                rt.Dispose();
-            }
-            if (_pipeCts != null)
-            {
-                try { _pipeCts.Cancel(); } catch { }
-            }
-            if (_pipeServer != null)
-            {
-                try { _pipeServer.Dispose(); } catch { }
-            }
+            _runtime.StopService();
+            _runtime.CloseWindow();
+            _runtime.Dispose();
+
+            if (_pipeCts != null) { try { _pipeCts.Cancel(); } catch { } }
+            if (_pipeServer != null) { try { _pipeServer.Dispose(); } catch { } }
+            if (_configWatcher != null) { try { _configWatcher.Dispose(); } catch { } }
             if (_notifyIcon != null)
             {
                 _notifyIcon.Visible = false;
@@ -242,8 +202,7 @@ namespace AnyTray
 
         private void StartPipeServer()
         {
-            string pipeName = _config.Settings.PipeName;
-            if (string.IsNullOrWhiteSpace(pipeName)) pipeName = "AnyTray_OpenWindow_Pipe";
+            string pipeName = ConfigService.GetPipeName(_config);
             _pipeCts = new CancellationTokenSource();
             var token = _pipeCts.Token;
             Task.Run(() => PipeLoop(pipeName, token), token);
@@ -261,16 +220,10 @@ namespace AnyTray
                     {
                         _pipeServer = server;
                         await server.WaitForConnectionAsync(token).ConfigureAwait(false);
-                        string message;
                         using (var reader = new StreamReader(server))
-                            message = await reader.ReadToEndAsync().ConfigureAwait(false);
+                            await reader.ReadToEndAsync().ConfigureAwait(false);
 
-                        string appId = (message ?? "").Trim();
-                        _uiContext.Post(delegate
-                        {
-                            var rt = string.IsNullOrEmpty(appId) ? FirstRuntime() : FindRuntime(appId);
-                            if (rt != null) rt.OpenWindow();
-                        }, null);
+                        _uiContext.Post(delegate { _runtime.OpenWindow(); }, null);
                     }
                 }
                 catch (OperationCanceledException) { break; }
@@ -282,14 +235,14 @@ namespace AnyTray
             }
         }
 
-        private readonly SynchronizationContext _uiContext;
-
         protected override void Dispose(bool disposing)
         {
             if (disposing)
             {
                 if (_pipeCts != null) { try { _pipeCts.Cancel(); } catch { } }
                 if (_pipeServer != null) { try { _pipeServer.Dispose(); } catch { } }
+                if (_configWatcher != null) { try { _configWatcher.Dispose(); } catch { } }
+                if (_runtime != null) { try { _runtime.Dispose(); } catch { } }
                 if (_notifyIcon != null) { try { _notifyIcon.Dispose(); } catch { } }
             }
             base.Dispose(disposing);
