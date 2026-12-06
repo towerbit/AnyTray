@@ -24,7 +24,7 @@ namespace AnyTray.Services
         private readonly SynchronizationContext _uiContext;
         private readonly string _edgeAppIdPrefix;
         private CancellationTokenSource _readerCts;
-        private JsUrlHook _jsHook;   // 内嵌 JS 的 URL 解析 Hook
+        private LuaUrlHook _luaHook;   // 内嵌 Lua 的 URL 解析 Hook
 
         public event Action<string> Balloon; // message
 
@@ -89,11 +89,11 @@ namespace AnyTray.Services
                 }
                 else if (svc.UrlSource.Equals("Hook", StringComparison.OrdinalIgnoreCase))
                 {
-                    // Hook：用内嵌 JS 引擎解析控制台输出
+                    // Hook：用内嵌 Lua 引擎解析控制台输出
                     _readerCts = new CancellationTokenSource();
                     try
                     {
-                        _jsHook = new JsUrlHook(svc.UrlHook, svc.Port, AppId, DisplayName);
+                        _luaHook = new LuaUrlHook(svc.UrlHook, svc.Port, AppId, DisplayName);
                     }
                     catch (Exception ex)
                     {
@@ -145,7 +145,7 @@ namespace AnyTray.Services
         }
 
         /// <summary>
-        /// 统一读取服务 stdout：Console 模式用正则匹配，Hook 模式交给内嵌 JS 引擎解析。
+        /// 统一读取服务 stdout：Console 模式用正则匹配，Hook 模式交给内嵌 Lua 引擎解析。
         /// </summary>
         private void WatchConsole(Process process, CancellationToken token)
         {
@@ -187,7 +187,7 @@ namespace AnyTray.Services
                     string url;
                     if (hookMode)
                     {
-                        url = _jsHook != null ? _jsHook.Parse(line) : null;
+                        url = _luaHook != null ? _luaHook.Parse(line) : null;
                     }
                     else
                     {
@@ -268,7 +268,7 @@ namespace AnyTray.Services
             {
                 try { _readerCts.Cancel(); } catch { }
             }
-            _jsHook = null;
+            _luaHook = null;
 
             Notify(killed
                 ? DisplayName + " 服务已停止"
@@ -345,7 +345,7 @@ namespace AnyTray.Services
                 try { _readerCts.Cancel(); } catch { }
                 try { _readerCts.Dispose(); } catch { }
             }
-            _jsHook = null;
+            _luaHook = null;
         }
 
         private static string ReplacePort(string s, int port)

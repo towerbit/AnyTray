@@ -1,37 +1,35 @@
 using System;
 using System.Diagnostics;
 using System.IO;
-using Jint;
-using Jint.Native;
+using MoonSharp.Interpreter;
 using AnyTray.Models;
 
 namespace AnyTray.Services
 {
     /// <summary>
-    /// 内嵌 JS 引擎的 URL 解析 Hook，替代外部 python 进程。
-    /// 脚本约定：定义函数 parse(line) → 返回 URL 字符串或 null。
+    /// 内嵌 Lua 引擎的 URL 解析 Hook，替代外部 python 进程。
+    /// 脚本约定：定义函数 parse(line) → 返回 URL 字符串或 nil。
     /// 引擎实例长期复用，脚本的全局变量可跨行保存状态（如累积 token）。
     /// 注入全局：PORT（端口）、APP_ID（应用 id）。
     /// </summary>
-    public sealed class JsUrlHook
+    public sealed class LuaUrlHook
     {
-        private readonly Engine _engine;
-        private readonly bool _hasParse;
+        private readonly Script _script;
+        private readonly DynValue _parse;
         private readonly string _name;
 
-        public JsUrlHook(HookConfig config, int port, string appId, string name)
+        public LuaUrlHook(HookConfig config, int port, string appId, string name)
         {
             _name = name;
-            _engine = new Engine();
-            _engine.SetValue("PORT", port);
-            _engine.SetValue("APP_ID", appId ?? "");
+            _script = new Script();
+            _script.Globals["PORT"] = port;
+            _script.Globals["APP_ID"] = appId ?? "";
 
             string script = LoadScript(config);
-            _engine.Execute(script);
+            _script.DoString(script);
 
-            JsValue parse = _engine.GetValue("parse");
-            _hasParse = !parse.IsUndefined() && !parse.IsNull();
-            if (!_hasParse)
+            _parse = _script.Globals.Get("parse");
+            if (_parse == null || _parse.Type != DataType.Function)
                 throw new InvalidDataException("Hook 脚本未定义函数 parse(line)");
         }
 
@@ -58,13 +56,13 @@ namespace AnyTray.Services
         /// </summary>
         public string Parse(string line)
         {
-            if (!_hasParse) return null;
             try
             {
-                JsValue result = _engine.Invoke("parse", line ?? "");
-                if (result.IsUndefined() || result.IsNull()) return null;
+                DynValue result = _script.Call(_parse, line ?? "");
+                if (result == null || result.Type == DataType.Nil || result.Type == DataType.Void)
+                    return null;
 
-                string url = result.AsString();
+                string url = result.CastToString();
                 if (string.IsNullOrWhiteSpace(url)) return null;
                 url = url.Trim().TrimEnd('。', ',', ';', ')', ']');
 
