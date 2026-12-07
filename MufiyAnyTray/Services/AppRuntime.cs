@@ -436,11 +436,21 @@ namespace MufiyAnyTray.Services
         }
 
         /// <summary>
-        /// 清除缓存：先关掉内嵌窗口，再删掉旧版（0.2.0 及之前用浏览器应用窗口时留下的）
-        /// profile 目录。内嵌 WebView 的缓存由 WebView 内核自己管理，不在这里删。
+        /// 清除缓存。本版分两种：
+        ///   Mode=Default（系统默认浏览器）→ 什么都不动，浏览器数据归用户自己管，只提示手动清理；
+        ///   内嵌窗口 → 关掉窗口，再删掉旧版（0.2.0 及之前用浏览器应用窗口时留下的）profile 残留。
+        /// 内嵌 WebView 自身的缓存由 WebView 内核管理，不在这里删。
         /// </summary>
         public bool ClearCache()
         {
+            string mode = (App.Browser.Mode ?? "Embedded").Trim();
+            if (mode.Equals("Default", StringComparison.OrdinalIgnoreCase))
+            {
+                LogService.Info(DisplayName + " 当前用系统默认浏览器打开，跳过清除缓存");
+                Raise(DisplayName + " 当前用系统默认浏览器打开，缓存请在浏览器里手动清除");
+                return false;
+            }
+
             try
             {
                 CloseWindow();
