@@ -92,6 +92,9 @@ namespace AnyTray.Services
 
         public string BrowserName { get { return _browserName; } }
         public string ProfileDir { get { return _profileDir; } }
+
+        /// <summary>是否走系统默认浏览器（没有本程序创建的 profile，缓存也不归程序管）</summary>
+        public bool UsesSystemBrowser { get { return _family == Family.System; } }
         public string Executable { get { return _exePath; } }
 
         /// <summary>Firefox 的 Taskbar Tab 标识（由 App.Id 稳定派生，同一实例每次一致）。</summary>

@@ -390,7 +390,7 @@ namespace MufiyAnyTray.Services
                 return;
             }
 
-            if (mode.Equals("Default", StringComparison.OrdinalIgnoreCase))
+            if (IsDefaultBrowserMode(mode))
             {
                 OpenInDefaultBrowser(url);
                 return;
@@ -411,6 +411,13 @@ namespace MufiyAnyTray.Services
         {
             LogService.Info(DisplayName + " 用系统默认浏览器打开：" + url);
             if (!DefaultBrowser.Open(url)) Raise(DisplayName + " 打开默认浏览器失败");
+        }
+
+        /// <summary>是否走系统默认浏览器（三个实现都认 Default，兼容 Kind=System 的写法）</summary>
+        private static bool IsDefaultBrowserMode(string mode)
+        {
+            return mode.Equals("Default", StringComparison.OrdinalIgnoreCase)
+                   || mode.Equals("System", StringComparison.OrdinalIgnoreCase);
         }
 
         private bool TryEmbedded(string url)
@@ -444,7 +451,7 @@ namespace MufiyAnyTray.Services
         public bool ClearCache()
         {
             string mode = (App.Browser.Mode ?? "Embedded").Trim();
-            if (mode.Equals("Default", StringComparison.OrdinalIgnoreCase))
+            if (IsDefaultBrowserMode(mode))
             {
                 LogService.Info(DisplayName + " 当前用系统默认浏览器打开，跳过清除缓存");
                 Raise(DisplayName + " 当前用系统默认浏览器打开，缓存请在浏览器里手动清除");

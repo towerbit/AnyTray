@@ -761,18 +761,38 @@ fn stable_uuid(seed: &str) -> String {
 
 // ===== 缓存清理 =====
 
+/// 清缓存的结果，决定给用户什么提示。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CacheOutcome {
+    /// 删掉了本实例的独占 profile 目录
+    Removed,
+    /// 目录本来就不存在（或删不掉），没有可清的东西
+    Nothing,
+    /// 本次走系统默认浏览器：数据归用户自己的浏览器，程序不碰，只提示手动清理
+    SystemBrowser,
+}
+
 /// 关闭本实例的浏览器进程（尽力而为）并删除独占 profile。
-pub fn clear_cache(cfg: &TrayConfig) -> bool {
+/// Mode=Default 时直接跳过：默认浏览器没有本程序创建的 profile，缓存也不该由程序删。
+pub fn clear_cache(cfg: &TrayConfig) -> CacheOutcome {
+    if wants_default(cfg) {
+        logger::info("当前用系统默认浏览器打开，跳过清除缓存");
+        return CacheOutcome::SystemBrowser;
+    }
     let target = resolve(cfg);
     if target.family == Family::System || target.marker.is_empty() {
         logger::info("系统默认浏览器没有独立 profile，无需清缓存");
-        return false;
+        return CacheOutcome::SystemBrowser;
     }
     if !target.profile_dir.exists() {
-        return false;
+        return CacheOutcome::Nothing;
     }
     kill_matching(&target.marker);
-    remove_dir_retry(&target.profile_dir, 6)
+    if remove_dir_retry(&target.profile_dir, 6) {
+        CacheOutcome::Removed
+    } else {
+        CacheOutcome::Nothing
+    }
 }
 
 fn remove_dir_retry(dir: &Path, attempts: usize) -> bool {

@@ -585,12 +585,19 @@ impl Core {
     }
 
     fn clear_cache(&self) {
-        let existed = browser::clear_cache(&self.cfg);
-        self.notice(if existed {
-            format!("{} 缓存已清除", self.cfg.display_name())
-        } else {
-            format!("{} 没有可清除的缓存", self.cfg.display_name())
-        });
+        let text = match browser::clear_cache(&self.cfg) {
+            browser::CacheOutcome::Removed => {
+                format!("{} 缓存已清除", self.cfg.display_name())
+            }
+            browser::CacheOutcome::Nothing => {
+                format!("{} 没有可清除的缓存", self.cfg.display_name())
+            }
+            browser::CacheOutcome::SystemBrowser => format!(
+                "{} 当前用系统默认浏览器打开，缓存请在浏览器里手动清除",
+                self.cfg.display_name()
+            ),
+        };
+        self.notice(text);
     }
 
     fn reload_config(&mut self) {

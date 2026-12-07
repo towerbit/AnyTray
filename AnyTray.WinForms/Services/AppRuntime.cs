@@ -537,8 +537,22 @@ namespace AnyTray.Services
             return AppUrl;
         }
 
+        /// <summary>
+        /// 清除缓存。用系统默认浏览器时什么都不动 —— 那是用户自己的浏览器数据，
+        /// 程序只提示去浏览器里手动清理；应用窗口模式才关窗口 + 删本实例的独占 profile。
+        /// </summary>
         public bool ClearCache()
         {
+            string mode = (Config.Browser.Mode ?? "").Trim();
+            if (mode.Equals("Default", StringComparison.OrdinalIgnoreCase)
+                || mode.Equals("System", StringComparison.OrdinalIgnoreCase)
+                || _browser.UsesSystemBrowser)
+            {
+                LogService.Info(DisplayName + " 当前用系统默认浏览器打开，跳过清除缓存");
+                Notify(DisplayName + " 当前用系统默认浏览器打开，缓存请在浏览器里手动清除");
+                return false;
+            }
+
             try
             {
                 bool existed = _browser.ClearCache();

@@ -142,7 +142,7 @@ ASP.NET Core / Node 的常用片段：
 
 - **托盘图标**：PNG 全平台（唯一源资产）；ICO 仅 Windows 兼容读。
 - **浏览器**：Chromium 系（Edge/Chrome/Chromium/Brave/Vivaldi/Opera）用 `--app=` + `--app-id=` + `--user-data-dir=` 开应用窗口，三平台都可用；Firefox 在 Windows 上用 Taskbar Tab（写 `taskbartabs.json` / `userChrome.css` / `user.js` / 图标，再 `-taskbar-tab <uuid>` 启动），Linux/macOS 上 Firefox 没有该机制，退化为独立 profile 的普通窗口（`--new-instance`）。
-- **清缓存**：只删本实例的 profile 目录（`<根>\<AppId>-<浏览器名>`），不碰用户的日常浏览器；删之前先按命令行标记结束本实例的浏览器进程。
+- **清缓存**：只删本实例的 profile 目录（`<根>\<AppId>-<浏览器名>`），不碰用户的日常浏览器；删之前先按命令行标记结束本实例的浏览器进程。`Mode=Default`（系统默认浏览器）时什么都不删，只提示去浏览器里手动清理 —— 三个实现行为一致。
 - **停止服务**：先终止自己启动的进程树，再按端口清理残留监听进程（`taskkill` / `lsof` / `fuser`）。
 - **提示**：不调用系统通知 API，改为托盘 tooltip 临时显示消息 + 日志（避免 Windows Toast / Linux D-Bus 的额外依赖）。
 - **单实例**：数据目录为 `dirs::data_local_dir()/rustanytray/<App.Id>/`，包含锁文件与控制端口文件。

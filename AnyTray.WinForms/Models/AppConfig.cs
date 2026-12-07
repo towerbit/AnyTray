@@ -185,6 +185,7 @@ namespace AnyTray.Models
     {
         /// <summary>
         /// App（应用窗口，按 Kind 选浏览器）| Default（默认浏览器，带地址栏）| None（不打开）。
+        /// Default 与 System 等价，都表示系统默认浏览器（此时不建 profile、「清除缓存」跳过）。
         /// 兼容旧值 EdgePwa —— 等价于 App + Kind=Edge。
         /// </summary>
         public string Mode { get; set; } = "App";
