@@ -27,10 +27,22 @@
       "Port": 53080,
       "UrlSource": "Console",
       "UrlRegex": "http://127\\.0\\.0\\.1:[^\\s]+\\?token=[^\\s]+",
-      "UrlFixed": ""
+      "UrlFixed": "",
+      "Ready": {
+        "Mode": "Console",
+        "Regex": [],
+        "HttpUrl": "",
+        "TimeoutMs": 30000,
+        "PollIntervalMs": 250,
+        "DelayMs": 3000,
+        "OnTimeout": "Open"
+      }
     },
     "Browser": {
-      "Mode": "EdgePwa",
+      "Mode": "App",
+      "Kind": "",
+      "ExePath": "",
+      "ProfileDir": "",
       "AppId": "",
       "StartUrl": "",
       "ExtraArgs": ""

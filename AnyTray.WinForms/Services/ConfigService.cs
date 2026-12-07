@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Windows.Forms;
 using Newtonsoft.Json;
@@ -105,6 +106,9 @@ namespace AnyTray.Services
                 throw new InvalidDataException("应用 Id 不能为空。");
             if (string.IsNullOrWhiteSpace(cfg.App.Name)) cfg.App.Name = cfg.App.Id;
             if (cfg.App.Service == null) cfg.App.Service = new ServiceConfig();
+            if (cfg.App.Service.Ready == null) cfg.App.Service.Ready = new ReadyConfig();
+            if (cfg.App.Service.Ready.Regex == null) cfg.App.Service.Ready.Regex = new List<string>();
+            if (cfg.App.Service.UrlHook == null) cfg.App.Service.UrlHook = new HookConfig();
             if (cfg.App.Browser == null) cfg.App.Browser = new BrowserConfig();
         }
 
@@ -124,9 +128,16 @@ namespace AnyTray.Services
                     Arguments = "/c dsh web --no-open --port {Port}",
                     Port = 53080,
                     UrlSource = "Console",
-                    UrlRegex = @"http://127\.0\.0\.1:[^\s]+\?token=[^\s]+"
+                    UrlRegex = @"http://127\.0\.0\.1:[^\s]+\?token=[^\s]+",
+                    Ready = new ReadyConfig
+                    {
+                        Mode = "Console",
+                        Regex = new List<string>(),
+                        TimeoutMs = 30000,
+                        OnTimeout = "Open"
+                    }
                 },
-                Browser = new BrowserConfig { Mode = "EdgePwa" }
+                Browser = new BrowserConfig { Mode = "App", Kind = "" }
             };
 
             var dir = Path.GetDirectoryName(path);

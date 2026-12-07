@@ -1,3 +1,7 @@
+using System;
+using System.Collections.Generic;
+using Newtonsoft.Json;
+
 namespace AnyTray.Models
 {
     /// <summary>
@@ -111,6 +115,49 @@ namespace AnyTray.Models
 
         /// <summary>Hook 模式下的脚本配置（UrlSource=Hook 时生效）</summary>
         public HookConfig UrlHook { get; set; } = new HookConfig();
+
+        /// <summary>服务就绪判定：等它放行后才打开界面，避免浏览器拿到 ERR_CONNECTION_REFUSED</summary>
+        public ReadyConfig Ready { get; set; } = new ReadyConfig();
+    }
+
+    /// <summary>
+    /// 服务就绪判定。URL 发现解决「打开哪个地址」，这里解决「什么时候可以打开」——
+    /// 进程起来了但 socket 还没 bind 时开窗，用户只会看到错误页（应用窗口没有地址栏可刷新）。
+    ///
+    /// Mode：
+    ///   Console（默认）— 等 stdout / stderr 出现 Regex 任一条；Regex 为空则退化为「解析到 URL 即就绪」
+    ///   Port           — 轮询 TCP 端口可连接
+    ///   Http           — 轮询 GET HttpUrl，收到任何 HTTP 响应（含 4xx/5xx）即视为就绪
+    ///   Delay          — 固定延时后放行（最省心的兜底）
+    ///   None           — 进程启动即视为就绪（旧行为）
+    /// 无论哪种模式，进程在放行前就退出都会立刻按失败处理，不会干等到超时。
+    /// </summary>
+    public class ReadyConfig
+    {
+        /// <summary>判定方式：Console | Port | Http | Delay | None</summary>
+        public string Mode { get; set; } = "Console";
+
+        /// <summary>
+        /// 就绪标记正则（任一命中即就绪，不区分大小写）。可写单个字符串或字符串数组；
+        /// 留空时 Console 模式退化为「URL 正则命中即就绪」。
+        /// </summary>
+        [JsonConverter(typeof(StringOrArrayConverter))]
+        public List<string> Regex { get; set; } = new List<string>();
+
+        /// <summary>Http 模式的探测地址，可含 {Port}；留空则用它 http://127.0.0.1:{Port}/</summary>
+        public string HttpUrl { get; set; } = "";
+
+        /// <summary>等待上限（毫秒），超过后按 OnTimeout 处理</summary>
+        public int TimeoutMs { get; set; } = 30000;
+
+        /// <summary>轮询间隔（毫秒），Port / Http 模式用</summary>
+        public int PollIntervalMs { get; set; } = 250;
+
+        /// <summary>Delay 模式的延时（毫秒）</summary>
+        public int DelayMs { get; set; } = 3000;
+
+        /// <summary>超时处理：Open（Banner 提示后照样开窗，URL 未知时用端口兜底）| Warn（只提示不开窗）| Stop（停服务并报错）</summary>
+        public string OnTimeout { get; set; } = "Open";
     }
 
     /// <summary>
@@ -136,16 +183,84 @@ namespace AnyTray.Models
     /// </summary>
     public class BrowserConfig
     {
-        /// <summary>打开模式：EdgePwa（Edge 应用窗口）| Default（默认浏览器）| None（不打开）</summary>
-        public string Mode { get; set; } = "EdgePwa";
+        /// <summary>
+        /// App（应用窗口，按 Kind 选浏览器）| Default（默认浏览器，带地址栏）| None（不打开）。
+        /// 兼容旧值 EdgePwa —— 等价于 App + Kind=Edge。
+        /// </summary>
+        public string Mode { get; set; } = "App";
 
-        /// <summary>Edge PWA 的 --app-id，留空则用 全局前缀 + App.Id</summary>
+        /// <summary>
+        /// 浏览器种类：留空按 Edge → Chrome → Chromium → Brave → Vivaldi → Opera → Firefox 自动探测；
+        /// 也可指定 Edge / Chrome / Chromium / Brave / Vivaldi / Opera / Firefox / System / Custom。
+        /// Chromium 系用 --app 开应用窗口，Firefox 用 Taskbar Tab（见 README）。
+        /// </summary>
+        public string Kind { get; set; } = "";
+
+        /// <summary>Kind=Custom 时的浏览器 exe 完整路径</summary>
+        public string ExePath { get; set; } = "";
+
+        /// <summary>
+        /// 独立用户数据目录的根；最终目录为 &lt;ProfileDir&gt;\&lt;App.Id&gt;-&lt;浏览器&gt;。
+        /// 留空则用 %LOCALAPPDATA%\AnyTray\Profiles。独立 profile 保证不串用户的日常浏览器登录态，
+        /// 也让"清除缓存""关闭窗口"能精确定位。
+        /// </summary>
+        public string ProfileDir { get; set; } = "";
+
+        /// <summary>Chromium 系的 --app-id，留空则用 全局前缀 + App.Id</summary>
         public string AppId { get; set; } = "";
 
         /// <summary>覆盖打开地址，留空则用服务解析出的 URL</summary>
         public string StartUrl { get; set; } = "";
 
-        /// <summary>附加到 Edge 的额外启动参数</summary>
+        /// <summary>附加到浏览器的额外启动参数</summary>
         public string ExtraArgs { get; set; } = "";
+    }
+
+    /// <summary>
+    /// 让 JSON 里的 Ready.Regex 既能写字符串也能写数组：
+    ///   "Regex": "Application started"   等价于   "Regex": ["Application started"]
+    /// </summary>
+    public class StringOrArrayConverter : JsonConverter
+    {
+        public override bool CanConvert(Type objectType)
+        {
+            return objectType == typeof(List<string>);
+        }
+
+        public override object ReadJson(JsonReader reader, Type objectType, object existingValue,
+            JsonSerializer serializer)
+        {
+            var list = new List<string>();
+            if (reader.TokenType == JsonToken.String)
+            {
+                var s = reader.Value as string;
+                if (!string.IsNullOrWhiteSpace(s)) list.Add(s);
+            }
+            else if (reader.TokenType == JsonToken.StartArray)
+            {
+                while (reader.Read() && reader.TokenType != JsonToken.EndArray)
+                {
+                    if (reader.TokenType == JsonToken.String)
+                    {
+                        var s = reader.Value as string;
+                        if (!string.IsNullOrWhiteSpace(s)) list.Add(s);
+                    }
+                    else
+                    {
+                        reader.Skip();
+                    }
+                }
+            }
+            else if (reader.TokenType != JsonToken.Null)
+            {
+                reader.Skip();
+            }
+            return list;
+        }
+
+        public override void WriteJson(JsonWriter writer, object value, JsonSerializer serializer)
+        {
+            serializer.Serialize(writer, value);
+        }
     }
 }

@@ -27,7 +27,8 @@
 - **配置文件按 exe 名找**：无参数启动时读 exe 同目录、与 exe 同名的 json —— `AnyTray.exe` → `AnyTray.json`，改名为 `abc.exe` 就找 `abc.json`；找不到**直接报错退出**，不自动生成模板。带参数时第一个参数即配置路径，文件不存在会先写一份默认模板再报错。
 - **配置结构**：`Settings`（实例锁、PWA 前缀、日志…）+ `App`（`Id` / `Name` / `IconFile` / `AutoStart` + `Service` + `Browser`）。
 - **URL 发现**：`Service.UrlSource` 取 `Console`（从服务控制台输出按正则抓）、`Hook`（走 `hooks/` 里的 JS 脚本自己解析）、`Fixed`（写死）或 `None`。
-- **界面打开方式**：`Browser.Mode` 取 `EdgePwa` / `ChromePwa` / `ChromiumPwa` / `Default`（默认浏览器）/ `None`；Mufiy 版另有 `Embedded`（框架内嵌 WebView，默认值）。
+- **就绪判定**：`Service.Ready` 决定「什么时候可以开窗」——`Console`（等控制台出现就绪标记，如 ASP.NET Core 的 `Application started`）、`Port`、`Http`、`Delay`、`None`。放行前进程就退出会立刻报退出码和尾部输出，不会干等超时。（WinForms 版已实现，Rust 版对齐中）
+- **界面打开方式**：`Browser.Mode` 取 `App`（浏览器应用窗口）/ `Default` / `None`，`Browser.Kind` 选 Edge / Chrome / Chromium / Brave / Vivaldi / Opera / Firefox / System / Custom（留空自动探测）；Mufiy 版另有 `Embedded`（框架内嵌 WebView，默认值）。
 - **日志**：单文件 3MB 滚动、最多保留 3 个，默认落在配置目录的 `logs/` 下。后台服务的 stdout / stderr 逐行入库（前缀 `[out]` / `[err]`），所以服务不弹控制台也能查启动失败、端口占用、URL 没抓到之类的问题。
 - **单实例**：WinForms 用互斥体 + 命名管道，Rust 用文件锁 + 本机 TCP 控制端口，锁名都由 `App.Id` 派生。重复启动会转成「让已运行实例打开窗口」。
 
