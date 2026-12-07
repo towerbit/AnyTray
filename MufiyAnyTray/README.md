@@ -1,6 +1,6 @@
 # MufiyAnyTray
 
-基于 [Mufiy](https://doc.mufiy.com/) 的跨平台 WebApp 托盘调度工具，是 [AnyTray](../AnyTray) 的 .NET 跨平台移植。
+基于 [Mufiy](https://doc.mufiy.com/) 的跨平台 WebApp 托盘调度工具，是 [AnyTray](../AnyTray.WinForms) 的 .NET 跨平台移植。
 一套代码 / 一份产物运行在 **Windows、Linux、macOS**：常驻托盘 → 拉起本地服务 → 从控制台输出解析 URL → 打开界面。
 
 配置格式与 `MufiyAnyTray.json` 完全兼容，同一份 json 可以两边通用（`Browser.Mode` 多了一个 `Embedded`）。
