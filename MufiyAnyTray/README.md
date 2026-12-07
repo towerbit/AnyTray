@@ -3,13 +3,14 @@
 基于 [Mufiy](https://doc.mufiy.com/) 的跨平台 WebApp 托盘调度工具，是 [AnyTray](../AnyTray.WinForms) 的 .NET 跨平台移植。
 一套代码 / 一份产物运行在 **Windows、Linux、macOS**：常驻托盘 → 拉起本地服务 → 从控制台输出解析 URL → 打开界面。
 
-配置格式与 `MufiyAnyTray.json` 完全兼容，同一份 json 可以三个实现通用（`Browser.Mode` 多了一个 `Embedded`，`Kind` 只实现兜底需要的几种）。
+配置格式与 `MufiyAnyTray.json` 完全兼容，同一份 json 可以三个实现通用（`Browser.Mode` 多了一个 `Embedded`；
+本版只认 `Embedded` / `Default` / `None`，其余取值按内嵌窗口处理，见下文）。
 
 ## 环境要求
 
 - .NET SDK 10.0 及以上（目标框架 `net10.0`，不带 `-windows` 后缀，这是跨平台运行期 TFM）
 - NuGet 私有源：`https://nuget.mufiy.com/v3/index.json`（仓库内 `nuget.config` 已配好）
-- 内嵌窗口模式需要各平台的浏览器内核（启动时会探测，缺失自动回退到浏览器应用窗口）：
+- 内嵌窗口模式需要各平台的浏览器内核（启动时探测，缺失直接回退系统默认浏览器）：
   - Windows：WebView2 Runtime（一般随 Edge 一起装）
   - Linux：WebKitGTK（`libwebkit2gtk-4.1`）+ SDL2 / GTK3 运行库
   - macOS：系统自带的 WKWebView
@@ -24,7 +25,7 @@ dotnet build -c Release
 cd bin/Release/net10.0
 ./MufiyAnyTray            # 读取同目录下的 MufiyAnyTray.json
 ./MufiyAnyTray cfg.json   # 指定配置
-./MufiyAnyTray --check    # 只校验配置并打印摘要（含 WebView 可用性与 profile 路径）
+./MufiyAnyTray --check    # 只校验配置并打印摘要（含 WebView 可用性）
 ./MufiyAnyTray --help
 ```
 
@@ -63,7 +64,7 @@ JSON 用 `System.Text.Json`（net10.0 内建，不依赖 Newtonsoft）。解析�
 |---|---|---|
 | `MutexName` | 实例锁名；留空按 `App.Id` 派生 | `""` |
 | `PipeName` | 控制通道名；留空按 `App.Id` 派生 | `""` |
-| `EdgeAppIdPrefix` | PWA 的 `--app-id` 前缀 | `anytray-` |
+| `EdgeAppIdPrefix` | 兼容字段：Hook 脚本 `APP_ID` 的前缀 | `anytray-` |
 | `BalloonTipMs` | 兼容字段（Mufiy 无系统气泡，提示走托盘文本 + 状态窗 + 日志） | `3000` |
 | `WatchConfigFile` | 配置变更时提示「重新加载配置」 | `true` |
 | `Logging` | 日志设置，见下 | — |
@@ -110,24 +111,19 @@ Hook 脚本契约与 AnyTray 相同：定义 `parse(line)` 返回 URL 或 `null`
 | `Mode` | 行为 |
 |---|---|
 | `Embedded`（默认） | 用 Mufiy WebView 开一个框架内窗口，三平台一致 |
-| `App` | 按 `Kind` 用浏览器应用窗口打开（Chromium 系 `--app`；`Kind=Firefox` 改走 kiosk） |
-| `Kiosk` / `FirefoxKiosk` | Firefox `--kiosk` 全屏窗口，独立 profile |
-| `EdgePwa` / `ChromePwa` / `ChromiumPwa` | 旧写法，等价于 `Mode=App` + 对应 `Kind` |
-| `Default` | 系统默认浏览器 |
+| `Default` | 系统默认浏览器（Windows Shell / macOS `open` / Linux `xdg-open`） |
 | `None` | 不打开界面 |
+| `App` / `Kiosk` / `EdgePwa` / `ChromePwa` / `ChromiumPwa` | 与另外两版共用配置时可能出现，本版一律按 `Embedded` 处理并写一条日志 |
 
 | 其它字段 | 说明 |
 |---|---|
-| `Kind` | `Edge` / `Chrome` / `Chromium` / `Firefox` / `System`，留空按 Edge→Chrome→Chromium 探测。其余取值（Brave/Vivaldi/Opera/Custom）本版未实现，会写一条日志后按自动探测处理 |
-| `ProfileDir` | 浏览器 profile 目录；留空用 `%LOCALAPPDATA%/MufiyAnyTray/Profiles/<AppId>`，相对路径按配置文件目录解析 |
-| `AppId` / `StartUrl` / `ExtraArgs` | 与原版一致 |
+| `Kind` / `ProfileDir` | 兼容字段，本版不生效（不探测浏览器、不创建独立 profile） |
+| `AppId` / `StartUrl` | 与原版一致：`StartUrl` 非空时优先于服务解析出的地址 |
 
-打开界面按「首选方式 → 内嵌窗口 → 默认浏览器」逐级回退，每一级失败都会写日志说明原因：
-内嵌窗口不可用（Windows 缺 WebView2 Runtime、Linux 缺 WebKitGTK）时不会白屏，会退到浏览器应用窗口；
-首选浏览器没装则退到内嵌，再退到默认浏览器。
-
-`Kind=Firefox` 在本版走 `--kiosk`：Firefox 桌面端没有 `--app` 等价物，PWA 只能从地址栏手动安装，
-所以跨平台拿不到「和 Edge 一样」的应用窗口。真要那种体验请用 WinForms / Rust 版的 Taskbar Tab。
+本版的界面只有两条路：**内嵌 WebView → 系统默认浏览器**。内嵌窗口不可用（Windows 缺 WebView2 Runtime、
+Linux 缺 WebKitGTK）或窗口起不来时直接交给系统默认浏览器，不在这里维护浏览器探测表、也不拼
+`--app` / `--kiosk` 参数 —— Linux 各发行版的安装路径、sandbox 与 profile 规则差别太大，越简单越省事。
+想要「Edge 那样」的无地址栏应用窗口或 Firefox Taskbar Tab，用 WinForms / Rust 版。
 
 补充一条启动语义：启动服务前会先探测 `Service.Port`，如果端口已在监听（例如服务是随系统启动的），
 就直接复用、不再重复拉起，避免端口冲突与双实例。
@@ -144,7 +140,7 @@ Hook 脚本契约与 AnyTray 相同：定义 `parse(line)` 返回 URL 或 `null`
 | 单实例 | `Global\` 互斥体 + 命名管道 | 配置文件旁锁文件（`FileShare.None` / flock）+ 本机回环 TCP 控制端口 |
 | 停服务 | `netstat` 找 PID | 先 `Kill(entireProcessTree)`，再按端口清理（Win `netstat`、mac `lsof`、Linux `lsof`/`ss`/`fuser`） |
 | 端口探测 | `netstat` | 直接连 `127.0.0.1:port`，三平台一致且更快 |
-| 界面 | Edge PWA / 默认浏览器 | 新增 Mufiy WebView 内嵌窗口，PWA / 默认浏览器保留 |
+| 界面 | Edge PWA / 默认浏览器 | 内嵌 WebView，不可用时回退系统默认浏览器 |
 | 提示 | 托盘气泡 | 托盘提示文本 + 状态窗 + 日志（跨平台不依赖系统通知 API） |
 | 托盘图标 | `.ico` / `SystemIcons` | png 为源（png → 同名 ico 派生给 exe 与快捷方式） |
 | 日志 | Serilog 3MB × 3 | 相同 |
@@ -159,7 +155,7 @@ Models/AppConfig.cs   配置模型
 Services/ConfigService.cs  配置加载、校验、默认模板
 Services/LogService.cs     Serilog 文件日志（按大小滚动）
 Services/AppRuntime.cs     服务进程、URL 发现、界面打开
-Services/BrowserService.cs 跨平台浏览器发现与应用窗口 / kiosk 启动
+Services/DefaultBrowser.cs 系统默认浏览器（Windows Shell / open / xdg-open）
 Services/WebViewSupport.cs  内嵌 WebView 可用性探测（WebView2 / WebKitGTK）
 Services/JsUrlHook.cs      Jint 驱动的 URL 解析 Hook
 Services/PortUtil.cs       端口探测、按端口找/杀进程

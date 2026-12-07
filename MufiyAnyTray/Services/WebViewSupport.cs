@@ -6,7 +6,7 @@ namespace MufiyAnyTray.Services
     /// 内嵌 WebView 的可用性探测。
     /// 内嵌窗口的代价不在程序包体积（WebView2 承载层只有 1MB 级，运行时由系统提供），
     /// 而在运行时依赖：Windows 需要 WebView2 Runtime、Linux 需要 WebKitGTK、macOS 用系统 WKWebView。
-    /// 缺了内核，窗口要么起不来要么白屏，所以启动时先探测，不可用就回退到浏览器应用窗口。
+    /// 缺了内核，窗口要么起不来要么白屏，所以启动时先探测，不可用就直接回退到系统默认浏览器。
     /// </summary>
     public static class WebViewSupport
     {

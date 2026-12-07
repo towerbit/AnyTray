@@ -137,35 +137,24 @@ namespace MufiyAnyTray.Models
     public class BrowserConfig
     {
         /// <summary>
-        /// 打开模式（与 WinForms / Rust 版同名字段）：
-        ///   Embedded（默认，框架内嵌 WebView 窗口，三平台通用）
-        /// | App（按 Kind 选浏览器应用窗口）
-        /// | Kiosk（Firefox kiosk 全屏窗口，仅 Kind=Firefox 时有意义）
+        /// 打开模式。本版只认三种：
+        ///   Embedded（默认，Mufiy 内嵌 WebView 窗口，三平台通用）
         /// | Default（系统默认浏览器）| None（不打开）
-        /// 兼容旧值 EdgePwa / ChromePwa / ChromiumPwa（等价于 Mode=App + 对应 Kind）。
+        /// 另外两版共用的 App / Kiosk / EdgePwa / ChromePwa / ChromiumPwa 一律按 Embedded 处理，
+        /// 并在日志里留一条说明 —— Linux 上维护浏览器探测与启动参数的坑太多，不做。
         /// </summary>
         public string Mode { get; set; } = "Embedded";
 
-        /// <summary>
-        /// 浏览器种类：Edge / Chrome / Chromium / Firefox / System。
-        /// 留空时按 Edge→Chrome→Chromium 顺序探测。Mufiy 版只为兜底路径实现这几种，
-        /// 其余取值（Brave/Vivaldi/Opera/Custom 等）按自动探测处理并写一条日志。
-        /// </summary>
+        /// <summary>兼容字段：本版不按 Kind 选浏览器，留空即可（填了也不生效）</summary>
         public string Kind { get; set; } = "";
 
-        /// <summary>
-        /// 浏览器 profile 目录，留空则用 %LOCALAPPDATA%/MufiyAnyTray/Profiles/&lt;AppId&gt;。
-        /// 每个 AppId 尽量独立，避免与用户日常浏览器数据混淆。
-        /// </summary>
+        /// <summary>兼容字段：本版不创建浏览器 profile（内嵌 WebView 自带数据目录）</summary>
         public string ProfileDir { get; set; } = "";
 
-        /// <summary>PWA 的 --app-id，留空则用 全局前缀 + App.Id</summary>
+        /// <summary>兼容字段：PWA 的 --app-id / Hook 脚本里的 APP_ID；留空用全局前缀 + App.Id</summary>
         public string AppId { get; set; } = "";
 
-        /// <summary>覆盖打开地址，留空则用服务解析出的 URL</summary>
+        /// <summary>打开地址，留空则用服务解析出的 URL</summary>
         public string StartUrl { get; set; } = "";
-
-        /// <summary>附加到浏览器的额外启动参数</summary>
-        public string ExtraArgs { get; set; } = "";
     }
 }

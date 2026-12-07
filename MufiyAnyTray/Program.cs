@@ -136,26 +136,20 @@ namespace MufiyAnyTray
 
         /// <summary>
         /// 是否可能用到内嵌 WebView（决定要不要注册 WebView 平台服务）。
-        /// 配置首选内嵌但本机缺内核时不再注册，直接由 AppRuntime 回退到浏览器应用窗口。
+        /// Mode=None / Default 不需要；其余（含从另外两版带过来的 App / Kiosk / *Pwa）
+        /// 在本版一律按内嵌处理，所以都要注册。本机缺内核时不注册，直接回退到系统默认浏览器。
         /// </summary>
         private static bool NeedsWebView(TrayConfig? cfg)
         {
             if (cfg == null) return false;
             string mode = (cfg.App.Browser.Mode ?? "Embedded").Trim();
-            bool wantsEmbedded = !(mode.Equals("None", StringComparison.OrdinalIgnoreCase)
-                                   || mode.Equals("Default", StringComparison.OrdinalIgnoreCase)
-                                   || mode.Equals("App", StringComparison.OrdinalIgnoreCase)
-                                   || mode.Equals("Kiosk", StringComparison.OrdinalIgnoreCase)
-                                   || mode.Equals("FirefoxKiosk", StringComparison.OrdinalIgnoreCase)
-                                   || mode.Equals("EdgePwa", StringComparison.OrdinalIgnoreCase)
-                                   || mode.Equals("ChromePwa", StringComparison.OrdinalIgnoreCase)
-                                   || mode.Equals("ChromiumPwa", StringComparison.OrdinalIgnoreCase));
-
-            if (!wantsEmbedded) return false;
+            if (mode.Equals("None", StringComparison.OrdinalIgnoreCase)
+                || mode.Equals("Default", StringComparison.OrdinalIgnoreCase))
+                return false;
 
             if (!WebViewSupport.IsAvailable)
             {
-                LogService.Warn("内嵌 WebView 不可用（" + WebViewSupport.Reason + "），将回退到浏览器应用窗口");
+                LogService.Warn("内嵌 WebView 不可用（" + WebViewSupport.Reason + "），将回退到系统默认浏览器");
                 return false;
             }
             return true;
@@ -205,10 +199,8 @@ namespace MufiyAnyTray
                 $"工作目录    : {(string.IsNullOrWhiteSpace(svc.WorkingDirectory) ? ConfigService.BaseDir : svc.WorkingDirectory)}",
                 $"端口        : {svc.Port}",
                 $"URL 来源    : {svc.UrlSource}" + (svc.UrlSource.Equals("Fixed", StringComparison.OrdinalIgnoreCase) ? $"（{svc.UrlFixed}）" : ""),
-                $"浏览器模式  : {browser.Mode}"
-                    + (string.IsNullOrWhiteSpace(browser.Kind) ? "" : $"（Kind: {browser.Kind}）"),
+                $"界面模式    : {browser.Mode}（本版：内嵌窗口，不可用时回退系统默认浏览器）",
                 $"内嵌 WebView: {(WebViewSupport.IsAvailable ? "可用" : "不可用（" + WebViewSupport.Reason + "）")}",
-                $"浏览器 profile: {BrowserService.GetProfilePath(cfg.App.Id, browser.ProfileDir)}",
                 $"自动启动    : {(cfg.App.AutoStart ? "是" : "否")}",
                 $"托盘图标    : {(string.IsNullOrWhiteSpace(iconPath) ? "（未配置）" : iconPath + (File.Exists(iconPath) ? "" : "（不存在）"))}",
                 $"日志        : {(string.IsNullOrEmpty(LogService.LogFile) ? "未启用" : LogService.LogFile)}（{LogService.Policy}）",

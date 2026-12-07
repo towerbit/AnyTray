@@ -7,7 +7,7 @@
 		<LangVersion>latest</LangVersion>
 		<RootNamespace>MufiyAnyTray</RootNamespace>
 		<AssemblyName>MufiyAnyTray</AssemblyName>
-		<Version>1.0.0</Version>
+		<Version>1.1.0</Version>
 		<!-- exe 资源图标（Windows 的快捷方式 / 资源管理器只认 ico，裸 png 会显示空白）；
 		     与 assets\icon.png 同源，由 tools\icongen.py 派生，macOS 打包时再生成 icon.icns -->
 		<ApplicationIcon>assets\icon.ico</ApplicationIcon>

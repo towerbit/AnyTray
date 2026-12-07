@@ -31,11 +31,7 @@
     },
     "Browser": {
       "Mode": "Embedded",
-      "Kind": "",
-      "ProfileDir": "",
-      "AppId": "",
-      "StartUrl": "",
-      "ExtraArgs": ""
+      "StartUrl": ""
     }
   }
 }
