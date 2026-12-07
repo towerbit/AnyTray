@@ -134,16 +134,31 @@ namespace MufiyAnyTray
             MufiyApp.Run();
         }
 
-        /// <summary>是否可能用到内嵌 WebView（决定要不要注册 WebView 平台服务）</summary>
+        /// <summary>
+        /// 是否可能用到内嵌 WebView（决定要不要注册 WebView 平台服务）。
+        /// 配置首选内嵌但本机缺内核时不再注册，直接由 AppRuntime 回退到浏览器应用窗口。
+        /// </summary>
         private static bool NeedsWebView(TrayConfig? cfg)
         {
             if (cfg == null) return false;
             string mode = (cfg.App.Browser.Mode ?? "Embedded").Trim();
-            return !(mode.Equals("None", StringComparison.OrdinalIgnoreCase)
-                     || mode.Equals("Default", StringComparison.OrdinalIgnoreCase)
-                     || mode.Equals("EdgePwa", StringComparison.OrdinalIgnoreCase)
-                     || mode.Equals("ChromePwa", StringComparison.OrdinalIgnoreCase)
-                     || mode.Equals("ChromiumPwa", StringComparison.OrdinalIgnoreCase));
+            bool wantsEmbedded = !(mode.Equals("None", StringComparison.OrdinalIgnoreCase)
+                                   || mode.Equals("Default", StringComparison.OrdinalIgnoreCase)
+                                   || mode.Equals("App", StringComparison.OrdinalIgnoreCase)
+                                   || mode.Equals("Kiosk", StringComparison.OrdinalIgnoreCase)
+                                   || mode.Equals("FirefoxKiosk", StringComparison.OrdinalIgnoreCase)
+                                   || mode.Equals("EdgePwa", StringComparison.OrdinalIgnoreCase)
+                                   || mode.Equals("ChromePwa", StringComparison.OrdinalIgnoreCase)
+                                   || mode.Equals("ChromiumPwa", StringComparison.OrdinalIgnoreCase));
+
+            if (!wantsEmbedded) return false;
+
+            if (!WebViewSupport.IsAvailable)
+            {
+                LogService.Warn("内嵌 WebView 不可用（" + WebViewSupport.Reason + "），将回退到浏览器应用窗口");
+                return false;
+            }
+            return true;
         }
 
         private static bool HasFlag(string[] args, string flag)
@@ -190,7 +205,10 @@ namespace MufiyAnyTray
                 $"工作目录    : {(string.IsNullOrWhiteSpace(svc.WorkingDirectory) ? ConfigService.BaseDir : svc.WorkingDirectory)}",
                 $"端口        : {svc.Port}",
                 $"URL 来源    : {svc.UrlSource}" + (svc.UrlSource.Equals("Fixed", StringComparison.OrdinalIgnoreCase) ? $"（{svc.UrlFixed}）" : ""),
-                $"浏览器模式  : {browser.Mode}",
+                $"浏览器模式  : {browser.Mode}"
+                    + (string.IsNullOrWhiteSpace(browser.Kind) ? "" : $"（Kind: {browser.Kind}）"),
+                $"内嵌 WebView: {(WebViewSupport.IsAvailable ? "可用" : "不可用（" + WebViewSupport.Reason + "）")}",
+                $"浏览器 profile: {BrowserService.GetProfilePath(cfg.App.Id, browser.ProfileDir)}",
                 $"自动启动    : {(cfg.App.AutoStart ? "是" : "否")}",
                 $"托盘图标    : {(string.IsNullOrWhiteSpace(iconPath) ? "（未配置）" : iconPath + (File.Exists(iconPath) ? "" : "（不存在）"))}",
                 $"日志        : {(string.IsNullOrEmpty(LogService.LogFile) ? "未启用" : LogService.LogFile)}（{LogService.Policy}）",

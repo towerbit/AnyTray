@@ -3,16 +3,19 @@
 基于 [Mufiy](https://doc.mufiy.com/) 的跨平台 WebApp 托盘调度工具，是 [AnyTray](../AnyTray.WinForms) 的 .NET 跨平台移植。
 一套代码 / 一份产物运行在 **Windows、Linux、macOS**：常驻托盘 → 拉起本地服务 → 从控制台输出解析 URL → 打开界面。
 
-配置格式与 `MufiyAnyTray.json` 完全兼容，同一份 json 可以两边通用（`Browser.Mode` 多了一个 `Embedded`）。
+配置格式与 `MufiyAnyTray.json` 完全兼容，同一份 json 可以三个实现通用（`Browser.Mode` 多了一个 `Embedded`，`Kind` 只实现兜底需要的几种）。
 
 ## 环境要求
 
 - .NET SDK 10.0 及以上（目标框架 `net10.0`，不带 `-windows` 后缀，这是跨平台运行期 TFM）
 - NuGet 私有源：`https://nuget.mufiy.com/v3/index.json`（仓库内 `nuget.config` 已配好）
-- 内嵌窗口模式需要各平台的浏览器内核：
+- 内嵌窗口模式需要各平台的浏览器内核（启动时会探测，缺失自动回退到浏览器应用窗口）：
   - Windows：WebView2 Runtime（一般随 Edge 一起装）
   - Linux：WebKitGTK（`libwebkit2gtk-4.1`）+ SDL2 / GTK3 运行库
   - macOS：系统自带的 WKWebView
+
+WebView2 的承载层只有 1 MB 级（`Microsoft.Web.WebView2.Core.dll` + `WebView2Loader.dll`），运行时由系统提供；
+程序包的大头是 Mufiy 的渲染栈（SkiaSharp / HarfBuzz / SDL）与字体，与是否启用内嵌窗口无关。
 
 ## 构建与运行
 
@@ -21,16 +24,25 @@ dotnet build -c Release
 cd bin/Release/net10.0
 ./MufiyAnyTray            # 读取同目录下的 MufiyAnyTray.json
 ./MufiyAnyTray cfg.json   # 指定配置
-./MufiyAnyTray --check    # 只校验配置并打印摘要
+./MufiyAnyTray --check    # 只校验配置并打印摘要（含 WebView 可用性与 profile 路径）
 ./MufiyAnyTray --help
 ```
 
-单文件发布（各平台各自执行一次）：
+出包用构建脚本，一次完成「发布 → 裁剪 → 清中间文件」：
 
 ```bash
-dotnet publish -c Release -r win-x64 --self-contained false
-dotnet publish -c Release -r linux-x64 --self-contained false
-dotnet publish -c Release -r osx-arm64 --self-contained false
+pwsh -File scripts/build.ps1          # Windows；-DropEmojiFont 再省 33 MB
+bash scripts/build.sh                 # Linux / macOS
+```
+
+脚本按当前 RID 发布，只保留本机 `runtimes/` 那一份原生库，删掉 `.pdb` 与 `.xml` 文档，
+再把 `bin/`、`obj/` 整个清掉：未裁剪的 Release 发布约 204 MB，裁剪后 90 MB（字体占 52 MB），
+`bin/` 的 1.5 GB 中间产物归零。手写发布命令时记得自己加 `-p:DebugType=none`，否则 pdb 会一起拷出来。
+
+```bash
+dotnet publish -c Release -r win-x64 --self-contained false -p:DebugType=none
+dotnet publish -c Release -r linux-x64 --self-contained false -p:DebugType=none
+dotnet publish -c Release -r osx-arm64 --self-contained false -p:DebugType=none
 ```
 
 ## 启动规则（与 AnyTray 一致）
@@ -41,6 +53,9 @@ dotnet publish -c Release -r osx-arm64 --self-contained false
 ## 配置
 
 与 AnyTray 相同结构：`Settings` + `App`（`Service` / `Browser`）。示例见仓库根目录 `MufiyAnyTray.json`（构建时复制到输出目录）。
+
+JSON 用 `System.Text.Json`（net10.0 内建，不依赖 Newtonsoft）。解析选项与 Newtonsoft 时代保持一致：属性名不区分大小写、
+允许注释与尾逗号、允许数字写成字符串（`"Port": "53080"`）、未知字段忽略。生成模板时不转义中文与 URL。
 
 ### Settings
 
@@ -95,12 +110,24 @@ Hook 脚本契约与 AnyTray 相同：定义 `parse(line)` 返回 URL 或 `null`
 | `Mode` | 行为 |
 |---|---|
 | `Embedded`（默认） | 用 Mufiy WebView 开一个框架内窗口，三平台一致 |
-| `EdgePwa` / `ChromePwa` / `ChromiumPwa` | 用对应浏览器的 `--app` 应用窗口打开，独立 `--user-data-dir` |
+| `App` | 按 `Kind` 用浏览器应用窗口打开（Chromium 系 `--app`；`Kind=Firefox` 改走 kiosk） |
+| `Kiosk` / `FirefoxKiosk` | Firefox `--kiosk` 全屏窗口，独立 profile |
+| `EdgePwa` / `ChromePwa` / `ChromiumPwa` | 旧写法，等价于 `Mode=App` + 对应 `Kind` |
 | `Default` | 系统默认浏览器 |
 | `None` | 不打开界面 |
 
-浏览器找不到（比如 Linux 上没装 Edge）时自动回退到内嵌窗口，再回退到默认浏览器。
-`AppId` / `StartUrl` / `ExtraArgs` 与原版一致。
+| 其它字段 | 说明 |
+|---|---|
+| `Kind` | `Edge` / `Chrome` / `Chromium` / `Firefox` / `System`，留空按 Edge→Chrome→Chromium 探测。其余取值（Brave/Vivaldi/Opera/Custom）本版未实现，会写一条日志后按自动探测处理 |
+| `ProfileDir` | 浏览器 profile 目录；留空用 `%LOCALAPPDATA%/MufiyAnyTray/Profiles/<AppId>`，相对路径按配置文件目录解析 |
+| `AppId` / `StartUrl` / `ExtraArgs` | 与原版一致 |
+
+打开界面按「首选方式 → 内嵌窗口 → 默认浏览器」逐级回退，每一级失败都会写日志说明原因：
+内嵌窗口不可用（Windows 缺 WebView2 Runtime、Linux 缺 WebKitGTK）时不会白屏，会退到浏览器应用窗口；
+首选浏览器没装则退到内嵌，再退到默认浏览器。
+
+`Kind=Firefox` 在本版走 `--kiosk`：Firefox 桌面端没有 `--app` 等价物，PWA 只能从地址栏手动安装，
+所以跨平台拿不到「和 Edge 一样」的应用窗口。真要那种体验请用 WinForms / Rust 版的 Taskbar Tab。
 
 补充一条启动语义：启动服务前会先探测 `Service.Port`，如果端口已在监听（例如服务是随系统启动的），
 就直接复用、不再重复拉起，避免端口冲突与双实例。
@@ -132,7 +159,8 @@ Models/AppConfig.cs   配置模型
 Services/ConfigService.cs  配置加载、校验、默认模板
 Services/LogService.cs     Serilog 文件日志（按大小滚动）
 Services/AppRuntime.cs     服务进程、URL 发现、界面打开
-Services/BrowserService.cs 跨平台浏览器发现与 PWA 启动
+Services/BrowserService.cs 跨平台浏览器发现与应用窗口 / kiosk 启动
+Services/WebViewSupport.cs  内嵌 WebView 可用性探测（WebView2 / WebKitGTK）
 Services/JsUrlHook.cs      Jint 驱动的 URL 解析 Hook
 Services/PortUtil.cs       端口探测、按端口找/杀进程
 Services/SingleInstance.cs 锁文件 + TCP 控制通道
@@ -141,6 +169,8 @@ Windows/TrayHostWindow.cs  隐形主窗口
 Windows/EmbeddedWebWindow.cs 内嵌 WebView 窗口
 Windows/StatusWindow.cs    状态 / 关于窗口
 hooks/dsh_url.js     Hook 脚本示例
+scripts/build.ps1    出包脚本（发布 → 裁剪 → 清中间文件）
+scripts/build.sh     同上，Linux / macOS
 assets/icon.png      图标母版（1024×1024，唯一源资产）
 assets/icon.ico      Windows 派生：exe 资源 / 快捷方式
 assets/icon.icns     macOS 派生：.app 打包用

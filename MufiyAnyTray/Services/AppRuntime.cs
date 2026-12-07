@@ -366,7 +366,11 @@ namespace MufiyAnyTray.Services
 
         // ===== 界面 =====
 
-        /// <summary>打开前台界面（按 Browser.Mode 选择内嵌窗口 / 浏览器应用窗口 / 默认浏览器）</summary>
+        /// <summary>
+        /// 打开前台界面。按 Browser.Mode 决定首选方式，失败时按
+        /// 「应用窗口 / kiosk → 内嵌 WebView → 默认浏览器」逐级回退，
+        /// 任何一级都写日志说明原因，不静默失败。
+        /// </summary>
         public void OpenWindow()
         {
             string url = GetOpenUrl();
@@ -393,36 +397,159 @@ namespace MufiyAnyTray.Services
                 return;
             }
 
-            if (TryGetBrowserKind(mode, out BrowserKind kind))
+            // 首选：浏览器应用窗口 / Firefox kiosk
+            if (TryResolveAppIntent(mode, browser, out BrowserKind kind, out bool kiosk))
             {
-                LogService.Info(DisplayName + $" 以 {kind} 应用窗口打开：" + url + "（app-id " + AppId + "）");
-                Process? proc = BrowserService.OpenPwa(url, AppId, browser.ExtraArgs, kind);
-                if (proc != null)
-                {
-                    _windowProc = proc;
-                    return;
-                }
-                LogService.Warn($"{kind} 不可用，回退到内嵌窗口 / 默认浏览器");
+                bool opened = kiosk
+                    ? TryKiosk(url, browser, kind)
+                    : TryChromiumApp(url, browser, kind);
+                if (opened) return;
+                LogService.Warn(DisplayName + $" {kind} 方式打开失败，回退到内嵌窗口 / 默认浏览器");
+            }
+            else if (!IsEmbeddedMode(mode))
+            {
+                LogService.Warn(DisplayName + $" 未识别的 Browser.Mode={mode}，按 Embedded 处理");
             }
 
-            // Embedded：框架内嵌 WebView 窗口，三平台一致
-            if (WindowHost != null && WindowHost.OpenWindow(url, DisplayName))
-            {
-                LogService.Info(DisplayName + " 已在内嵌窗口打开：" + url);
-                return;
-            }
+            // 次选：内嵌 WebView
+            if (TryEmbedded(url)) return;
 
-            LogService.Warn(DisplayName + " 内嵌窗口不可用，回退到默认浏览器：" + url);
+            // 兜底：默认浏览器。如果首选是 Embedded（未走到这里的应用窗口分支），先试一次应用窗口
+            if (IsEmbeddedMode(mode) && TryChromiumApp(url, browser, null)) return;
+
+            LogService.Warn(DisplayName + " 回退到默认浏览器：" + url);
             if (!BrowserService.OpenDefault(url)) Raise(DisplayName + " 打开界面失败");
         }
 
-        private static bool TryGetBrowserKind(string mode, out BrowserKind kind)
+        /// <summary>是否 Embedded（含无法识别的值，按默认处理）</summary>
+        private static bool IsEmbeddedMode(string mode)
         {
+            return mode.Equals("Embedded", StringComparison.OrdinalIgnoreCase)
+                   || (!IsKnownMode(mode));
+        }
+
+        private static bool IsKnownMode(string mode)
+        {
+            return mode.Equals("App", StringComparison.OrdinalIgnoreCase)
+                   || mode.Equals("Default", StringComparison.OrdinalIgnoreCase)
+                   || mode.Equals("None", StringComparison.OrdinalIgnoreCase)
+                   || mode.Equals("Kiosk", StringComparison.OrdinalIgnoreCase)
+                   || mode.Equals("FirefoxKiosk", StringComparison.OrdinalIgnoreCase)
+                   || mode.Equals("EdgePwa", StringComparison.OrdinalIgnoreCase)
+                   || mode.Equals("ChromePwa", StringComparison.OrdinalIgnoreCase)
+                   || mode.Equals("ChromiumPwa", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// 把 Mode 解析成「用哪个浏览器、要不要 kiosk」。
+        /// Mode=App 时按 Kind 取；Kind 留空则自动探测 Chromium 系，Firefox 只能走 kiosk。
+        /// </summary>
+        private static bool TryResolveAppIntent(string mode, Models.BrowserConfig browser,
+                                                out BrowserKind kind, out bool kiosk)
+        {
+            kiosk = false;
+
+            if (mode.Equals("Kiosk", StringComparison.OrdinalIgnoreCase)
+                || mode.Equals("FirefoxKiosk", StringComparison.OrdinalIgnoreCase))
+            {
+                kind = BrowserKind.Firefox;
+                kiosk = true;
+                return true;
+            }
+
             if (mode.Equals("EdgePwa", StringComparison.OrdinalIgnoreCase)) { kind = BrowserKind.Edge; return true; }
             if (mode.Equals("ChromePwa", StringComparison.OrdinalIgnoreCase)) { kind = BrowserKind.Chrome; return true; }
             if (mode.Equals("ChromiumPwa", StringComparison.OrdinalIgnoreCase)) { kind = BrowserKind.Chromium; return true; }
-            kind = default;
-            return false;
+
+            if (!mode.Equals("App", StringComparison.OrdinalIgnoreCase))
+            {
+                kind = default;
+                return false;
+            }
+
+            BrowserKind? configured = BrowserService.ParseKind(browser.Kind);
+            if (configured == null && !string.IsNullOrWhiteSpace(browser.Kind))
+            {
+                // Mufiy 版只为兜底路径保留四家，其余种类按自动探测处理
+                LogService.Warn($"Browser.Kind={browser.Kind} 在 Mufiy 版未实现，改为自动探测");
+            }
+
+            // Firefox 没有应用窗口，统一走 kiosk
+            if (configured == BrowserKind.Firefox)
+            {
+                kind = BrowserKind.Firefox;
+                kiosk = true;
+                return true;
+            }
+
+            if (configured == BrowserKind.System)
+            {
+                kind = BrowserKind.System;
+                return true;
+            }
+
+            // Kind 留空：按与 WinForms / Rust 版一致的顺序探测
+            if (configured == null)
+            {
+                var found = BrowserService.FindAnyChromium();
+                if (found == null)
+                {
+                    LogService.Warn("未探测到任何 Chromium 系浏览器");
+                    kind = default;
+                    return false;
+                }
+                LogService.Info($"未指定 Browser.Kind，自动选用 {found.Value.Kind}");
+                kind = found.Value.Kind;
+                return true;
+            }
+
+            kind = configured.Value;
+            return true;
+        }
+
+        private bool TryChromiumApp(string url, Models.BrowserConfig browser, BrowserKind? forced)
+        {
+            if (forced == BrowserKind.System) return false;
+
+            BrowserKind kind = forced ?? default;
+            string? exe = null;
+            if (forced == null)
+            {
+                var found = BrowserService.FindAnyChromium();
+                if (found == null) return false;
+                kind = found.Value.Kind;
+                exe = found.Value.Exe;
+            }
+
+            LogService.Info(DisplayName + $" 以 {kind} 应用窗口打开：" + url + "（app-id " + AppId + "）");
+            Process? proc = BrowserService.OpenApp(url, browser, AppId, kind, exe);
+            if (proc == null) return false;
+            _windowProc = proc;
+            return true;
+        }
+
+        private bool TryKiosk(string url, Models.BrowserConfig browser, BrowserKind kind)
+        {
+            LogService.Info(DisplayName + $" 以 {kind} 打开：" + url);
+            Process? proc = BrowserService.OpenKiosk(url, browser, AppId);
+            if (proc == null) return false;
+            _windowProc = proc;
+            return true;
+        }
+
+        private bool TryEmbedded(string url)
+        {
+            if (WindowHost == null) return false;
+
+            if (!WebViewSupport.IsAvailable)
+            {
+                LogService.Warn(DisplayName + " 内嵌 WebView 不可用（" + WebViewSupport.Reason + "）");
+                return false;
+            }
+
+            if (!WindowHost.OpenWindow(url, DisplayName)) return false;
+            LogService.Info(DisplayName + " 已在内嵌窗口打开：" + url);
+            return true;
         }
 
         private string GetOpenUrl()
@@ -438,7 +565,7 @@ namespace MufiyAnyTray.Services
             try
             {
                 CloseWindow();
-                bool existed = BrowserService.ClearCache(AppId);
+                bool existed = BrowserService.ClearCache(AppId, App.Browser.ProfileDir);
                 LogService.Info(DisplayName + " 清除缓存：" + (existed ? "已删除" : "无缓存可删") + "（app-id " + AppId + "）");
                 Raise(existed ? DisplayName + " 缓存已清除" : DisplayName + " 没有可清除的缓存");
                 return existed;

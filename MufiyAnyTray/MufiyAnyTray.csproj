@@ -26,8 +26,8 @@
 		<PackageReference Include="Mufiy.Desktop.NativeWebView" Version="0.0.4" />
 		<PackageReference Include="Mufiy.Fonts" Version="*" />
 
-		<!-- 与 AnyTray 保持一致的配置格式与 Hook 脚本能力 -->
-		<PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+		<!-- 与 AnyTray 保持一致的配置格式与 Hook 脚本能力；
+		     JSON 用 System.Text.Json（net10.0 内建），不引 Newtonsoft -->
 		<PackageReference Include="Jint" Version="4.18.2" />
 
 		<!-- 日志：单文件按大小滚动 -->

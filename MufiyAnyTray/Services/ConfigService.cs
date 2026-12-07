@@ -1,6 +1,8 @@
 using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using MufiyAnyTray.Models;
-using Newtonsoft.Json;
 
 namespace MufiyAnyTray.Services
 {
@@ -14,6 +16,24 @@ namespace MufiyAnyTray.Services
     {
         public static string ConfigPath { get; private set; } = "";
         public static string ConfigDir { get; private set; } = "";
+
+        /// <summary>
+        /// 配置序列化选项。读写都用这一份，保证与 AnyTray 的宽容度一致：
+        ///   · 属性名匹配不区分大小写（Newtonsoft 的默认行为）
+        ///   · 允许注释与尾逗号，方便手工编辑
+        ///   · 允许数字写成字符串（"Port": "53080"）
+        ///   · 输出不转义中文与 URL，避免生成的模板里出现 \uXXXX
+        /// 未知字段一律忽略（这是两个库的默认行为）。
+        /// </summary>
+        public static readonly JsonSerializerOptions JsonOptions = new()
+        {
+            PropertyNameCaseInsensitive = true,
+            ReadCommentHandling = JsonCommentHandling.Skip,
+            AllowTrailingCommas = true,
+            NumberHandling = JsonNumberHandling.AllowReadingFromString,
+            WriteIndented = true,
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        };
 
         /// <summary>程序所在目录（与 exe 同级）</summary>
         public static string BaseDir => AppContext.BaseDirectory;
@@ -50,7 +70,7 @@ namespace MufiyAnyTray.Services
             TrayConfig cfg;
             try
             {
-                cfg = JsonConvert.DeserializeObject<TrayConfig>(json) ?? new TrayConfig();
+                cfg = JsonSerializer.Deserialize<TrayConfig>(json, JsonOptions) ?? new TrayConfig();
             }
             catch (Exception ex)
             {
@@ -151,7 +171,7 @@ namespace MufiyAnyTray.Services
             if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
                 Directory.CreateDirectory(dir);
 
-            File.WriteAllText(path, JsonConvert.SerializeObject(sample, Formatting.Indented));
+            File.WriteAllText(path, JsonSerializer.Serialize(sample, JsonOptions));
             return "\n（已写入默认模板，请按实际情况修改后重启程序。）";
         }
     }
