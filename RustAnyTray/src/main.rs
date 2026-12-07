@@ -5,12 +5,14 @@ mod config;
 mod instance;
 mod logger;
 mod process;
+mod ready;
 mod tray;
 mod url;
 
 use anyhow::{bail, Result};
 use config::TrayConfig;
 use process::ServerProcess;
+use ready::{OnTimeout, Outcome, ReadyGate};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -223,9 +225,34 @@ fn check(cfg: &TrayConfig) {
         config::split_args(&cfg.app.service.arguments));
     println!("端口        : {}", cfg.app.service.port);
     println!("URL 来源    : {}", cfg.app.service.url_source);
+    let gate = ReadyGate::new(&cfg.app.service);
+    println!(
+        "就绪判定    : {} 模式，上限 {}ms，{} 条标记，超时 {}",
+        gate.mode().label(),
+        cfg.app.service.ready.timeout_ms.max(1),
+        cfg.app.service.ready.patterns().len(),
+        cfg.app.service.ready.on_timeout
+    );
     println!("浏览器模式  : {}", cfg.app.browser.mode);
-    println!("PWA 标识    : {}", cfg.app_id());
-    println!("Profile     : {}", cfg.profile_dir().display());
+    let target = browser::resolve(cfg);
+    println!(
+        "浏览器      : {}{}",
+        target.name,
+        if target.path.as_os_str().is_empty() {
+            String::new()
+        } else {
+            format!("（{}）", target.path.display())
+        }
+    );
+    println!("识别标记    : {}", if target.marker.is_empty() { "无" } else { target.marker.as_str() });
+    println!(
+        "Profile     : {}",
+        if target.profile_dir.as_os_str().is_empty() {
+            "无（系统默认浏览器）".to_string()
+        } else {
+            target.profile_dir.display().to_string()
+        }
+    );
     println!("图标        : {}", if cfg.app.icon_file.is_empty() {
         "内置".to_string()
     } else {
@@ -289,6 +316,11 @@ struct Core {
     config_path: PathBuf,
     server: Option<ServerProcess>,
     resolver: UrlResolver,
+    /// 就绪闸门；UrlSource=None（不开界面）时不建
+    gate: Option<ReadyGate>,
+    ready: bool,
+    opened: bool,
+    failed: bool,
     app_url: String,
     ui_tx: Sender<UiEvent>,
     done_tx: Sender<()>,
@@ -307,6 +339,10 @@ impl Core {
             config_path,
             server: None,
             resolver,
+            gate: None,
+            ready: false,
+            opened: false,
+            failed: false,
             app_url: String::new(),
             ui_tx,
             done_tx,
@@ -346,6 +382,19 @@ impl Core {
             }
         };
         self.app_url.clear();
+        // 每一轮启动都要重置开窗状态并重建闸门：重启时不能复用上一轮的结论
+        self.ready = false;
+        self.opened = false;
+        self.failed = false;
+
+        // UrlSource=None 表示本实例不打开界面，就绪判定没有意义
+        let source = self.resolver.source();
+        self.gate = if source == UrlSource::None {
+            None
+        } else {
+            Some(ReadyGate::new(&self.cfg.app.service))
+        };
+
         match ServerProcess::spawn(&self.cfg) {
             Ok(server) => self.server = server,
             Err(e) => {
@@ -357,28 +406,66 @@ impl Core {
         self.hook_warned = false;
         self.status();
 
-        match self.resolver.source() {
-            UrlSource::Fixed => {
-                self.app_url = self.resolver.immediate_url().unwrap_or_default();
-                self.notice(format!("{} 服务已启动", self.cfg.display_name()));
-                self.open_window();
+        // Service.FileName 为空：没有后台服务可等，别让闸门干等到超时
+        if self.server.is_none() {
+            self.gate = None;
+            self.ready = true;
+            if source != UrlSource::None {
+                if let Some(url) = self.resolver.immediate_url() {
+                    self.app_url = url;
+                }
+                self.try_open(false);
             }
-            UrlSource::None => {
-                self.notice(format!("{} 服务已启动", self.cfg.display_name()));
+            logger::info("未配置后台服务（Service.FileName 为空）");
+            self.notice(format!("{} 未配置后台服务", self.cfg.display_name()));
+            return;
+        }
+
+        // UrlSource=Fixed：地址一开始就已知，交给闸门 —— Console 模式（未配标记）可据此直接放行
+        if source == UrlSource::Fixed {
+            if let Some(url) = self.resolver.immediate_url() {
+                logger::info(format!(
+                    "使用固定 URL：{url}（等服务就绪后再打开）"
+                ));
+                self.app_url = url.clone();
+                let outcome = self.gate.as_mut().and_then(|g| g.signal_url_found(&url));
+                if let Some(outcome) = outcome {
+                    self.handle_gate(outcome);
+                }
             }
-            UrlSource::Console | UrlSource::Hook => {
-                self.hook_started = Some(Instant::now());
-                let tip = if self.resolver.source() == UrlSource::Hook {
-                    "服务正在启动，等待脚本解析 URL..."
-                } else {
-                    "服务正在启动，请稍候..."
-                };
-                self.notice(format!("{} {}", self.cfg.display_name(), tip));
+        }
+
+        // 闸门在读取线程之后启动：两条读取线程已经在跑，不会漏掉启动初期的输出
+        let outcome = self.gate.as_mut().and_then(|g| g.start());
+        match outcome {
+            Some(outcome) => self.handle_gate(outcome),
+            None => {
+                let tip = self.starting_tip();
+                self.notice(tip);
             }
+        }
+
+        if source == UrlSource::Hook {
+            self.hook_started = Some(Instant::now());
         }
     }
 
+    fn starting_tip(&self) -> String {
+        if self.gate.is_none() {
+            return format!("{} 服务已启动", self.cfg.display_name());
+        }
+        let tip = if self.resolver.source() == UrlSource::Hook {
+            "服务正在启动，等待脚本解析 URL..."
+        } else {
+            "服务正在启动，等待就绪..."
+        };
+        format!("{} {}", self.cfg.display_name(), tip)
+    }
+
     fn stop_service(&mut self) {
+        // 停服务后闸门不能再放行开窗
+        self.failed = true;
+        self.gate = None;
         if let Some(mut server) = self.server.take() {
             server.shutdown(Duration::from_millis(1500));
         }
@@ -392,15 +479,108 @@ impl Core {
         self.notice(format!("{} 服务已停止", self.cfg.display_name()));
     }
 
+    /// 手动打开（托盘菜单 / 二次实例通知）：不看闸门，URL 缺失就用端口兜底。
     fn open_window(&self) {
-        let url = self.cfg.open_url(&self.app_url);
+        let url = self.manual_url();
         if url.trim().is_empty() {
-            self.notice(format!("{} 尚无可用 URL，服务可能仍在启动", self.cfg.display_name()));
+            self.notice(format!(
+                "{} 尚无可用 URL，服务可能仍在启动",
+                self.cfg.display_name()
+            ));
             return;
         }
         match browser::open(&self.cfg, &url) {
             Ok(_) => {}
             Err(e) => self.notice(format!("打开界面失败: {e:#}")),
+        }
+    }
+
+    fn manual_url(&self) -> String {
+        let url = self.cfg.open_url(&self.app_url);
+        if !url.trim().is_empty() {
+            url
+        } else {
+            self.fallback_url()
+        }
+    }
+
+    /// URL 都不知道时的兜底：本机端口根路径
+    fn fallback_url(&self) -> String {
+        let port = self.cfg.app.service.port;
+        if port > 0 {
+            format!("http://127.0.0.1:{port}/")
+        } else {
+            String::new()
+        }
+    }
+
+    /// 就绪 + 拿到 URL 同时满足才开窗；只满足一半就等另一半。
+    fn try_open(&mut self, allow_fallback: bool) {
+        if self.opened || self.failed || !self.ready {
+            return;
+        }
+        let mut url = self.cfg.open_url(&self.app_url);
+        if url.trim().is_empty() && allow_fallback {
+            url = self.fallback_url();
+        }
+        if url.trim().is_empty() {
+            return;
+        }
+        self.opened = true;
+        logger::info(format!("打开界面：{url}"));
+        match browser::open(&self.cfg, &url) {
+            Ok(_) => {}
+            Err(e) => {
+                logger::warn(format!("打开界面失败：{e:#}"));
+                self.notice(format!("打开界面失败: {e:#}"));
+            }
+        }
+    }
+
+    fn handle_gate(&mut self, outcome: Outcome) {
+        match outcome {
+            Outcome::Ready(reason) => {
+                self.ready = true;
+                logger::info(format!("服务就绪：{reason}"));
+                self.notice(format!(
+                    "{} 服务已就绪（{reason}）",
+                    self.cfg.display_name()
+                ));
+                self.try_open(false);
+            }
+            Outcome::Timeout(reason) => {
+                logger::warn(reason.clone());
+                let policy = self
+                    .gate
+                    .as_ref()
+                    .map(|g| g.on_timeout())
+                    .unwrap_or(OnTimeout::Open);
+                match policy {
+                    OnTimeout::Stop => {
+                        self.failed = true;
+                        self.notice(format!("{} 启动失败，已停止服务：{reason}", self.cfg.display_name()));
+                        self.stop_service();
+                    }
+                    OnTimeout::Warn => {
+                        self.notice(format!("{}：{reason}", self.cfg.display_name()));
+                    }
+                    OnTimeout::Open => {
+                        logger::warn(format!("{} 超时仍按配置打开界面", self.cfg.display_name()));
+                        self.ready = true;
+                        self.notice(format!(
+                            "{} 等待就绪超时，仍尝试打开界面：{reason}",
+                            self.cfg.display_name()
+                        ));
+                        self.try_open(true);
+                    }
+                }
+            }
+            Outcome::Died(reason) => {
+                self.failed = true;
+                self.opened = true;
+                logger::error(format!("服务启动失败：{reason}"));
+                self.notice(format!("{} 服务启动失败：{reason}", self.cfg.display_name()));
+            }
         }
     }
 
@@ -466,13 +646,14 @@ impl Core {
         // Drain service output first; release the mutable borrow of `server`
         // before touching other fields (notice / open_window).
         let mut events = Vec::new();
-        let mut exited = None;
+        // None = 仍在运行；Some(None) = 已退出但拿不到退出码
+        let mut exit_code: Option<Option<i32>> = None;
         if let Some(server) = self.server.as_mut() {
             while let Ok(event) = server.rx.try_recv() {
                 events.push(event);
             }
             if let Ok(Some(status)) = server.try_wait() {
-                exited = Some(status);
+                exit_code = Some(status.code());
             }
         }
         for event in events {
@@ -483,22 +664,47 @@ impl Core {
                         process::Stream::Stdout => "out",
                     };
                     logger::info(format!("[{tag}] {text}"));
+
+                    // stderr 也参与就绪判定：Python logging、部分 Java 框架默认写 stderr
+                    let outcome = self.gate.as_mut().and_then(|g| g.feed(&text));
+                    if let Some(outcome) = outcome {
+                        self.handle_gate(outcome);
+                    }
+
                     if self.app_url.is_empty() {
                         if let Some(url) = self.resolver.feed(&text) {
-                            self.app_url = url;
-                            self.notice(format!("{} 服务已就绪", self.cfg.display_name()));
-                            self.open_window();
+                            logger::info(format!("解析到服务地址：{url}"));
+                            self.app_url = url.clone();
+                            // Console 模式且没配标记时，地址本身就是就绪信号
+                            let outcome = self.gate.as_mut().and_then(|g| g.signal_url_found(&url));
+                            if let Some(outcome) = outcome {
+                                self.handle_gate(outcome);
+                            }
+                            self.try_open(false);
                         }
                     }
                 }
             }
         }
-        if let Some(status) = exited {
-            logger::warn(format!("服务进程已退出: {status}"));
+
+        // 闸门轮询：进程先退出会在这里立刻失败，不等超时
+        let outcome = self.gate.as_mut().and_then(|g| g.poll(exit_code));
+        if let Some(outcome) = outcome {
+            self.handle_gate(outcome);
+        }
+
+        if let Some(code) = exit_code {
+            match code {
+                Some(c) => logger::warn(format!("服务进程已退出，退出码 {c}")),
+                None => logger::warn("服务进程已退出"),
+            }
             self.server = None;
+            self.gate = None;
             self.app_url.clear();
             self.status();
-            self.notice(format!("{} 服务进程已退出", self.cfg.display_name()));
+            if !self.failed {
+                self.notice(format!("{} 服务进程已退出", self.cfg.display_name()));
+            }
         }
 
         // Hook timeout: notify only, never kill the service.

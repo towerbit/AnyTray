@@ -5,6 +5,7 @@ bin/
 obj/
 target/
 logs/
+dist/
 
 # Visual Studio / Rider
 .vs/
@@ -18,4 +19,6 @@ logs/
 # 运行期数据
 *.log
 *.lock
+# Cargo.lock 是应用型项目的“依赖锁”，必须入库
+!Cargo.lock
 *.port

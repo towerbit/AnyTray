@@ -27,10 +27,30 @@
       "Port": 53080,
       "UrlSource": "Console",
       "UrlRegex": "http://127\\.0\\.0\\.1:[^\\s]+\\?token=[^\\s]+",
-      "UrlFixed": ""
+      "UrlFixed": "",
+      "UrlHook": {
+        "ScriptFile": "hooks/dsh_url.js",
+        "Script": "",
+        "TimeoutMs": 15000
+      },
+      "Ready": {
+        "Mode": "Console",
+        "Regex": [
+          "Now listening on:",
+          "Application started\\. Press Ctrl\\+C to shut down"
+        ],
+        "HttpUrl": "",
+        "TimeoutMs": 30000,
+        "PollIntervalMs": 250,
+        "DelayMs": 3000,
+        "OnTimeout": "Open"
+      }
     },
     "Browser": {
-      "Mode": "EdgePwa",
+      "Mode": "App",
+      "Kind": "",
+      "ExePath": "",
+      "ProfileDir": "",
       "AppId": "",
       "StartUrl": "",
       "ExtraArgs": ""

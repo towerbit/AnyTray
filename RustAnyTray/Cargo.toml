@@ -1,6 +1,6 @@
 [package]
 name = "rustanytray"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.85"
 description = "Cross-platform, config-driven WebApp tray launcher (Rust port of AnyTray)"
@@ -31,3 +31,8 @@ opt-level = "s"
 lto = true
 strip = true
 codegen-units = 1
+
+# 调试包不带调试信息：target/debug 从 GB 级降到百 MB 级，出问题时日志足够定位。
+# 构建脚本 scripts/build.ps1 会在每次构建后清掉 target 里的中间产物。
+[profile.dev]
+debug = 0

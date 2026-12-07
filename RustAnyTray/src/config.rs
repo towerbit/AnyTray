@@ -35,7 +35,22 @@ fn default_hook_timeout() -> u64 {
     15000
 }
 fn default_browser_mode() -> String {
-    "EdgePwa".into()
+    "App".into()
+}
+fn default_ready_mode() -> String {
+    "Console".into()
+}
+fn default_ready_timeout() -> u64 {
+    30000
+}
+fn default_poll_interval() -> u64 {
+    250
+}
+fn default_delay() -> u64 {
+    3000
+}
+fn default_on_timeout() -> String {
+    "Open".into()
 }
 fn default_log_level() -> String {
     "Information".into()
@@ -172,6 +187,8 @@ pub struct ServiceConfig {
     pub url_regex: String,
     pub url_fixed: String,
     pub url_hook: HookConfig,
+    /// Service readiness gate: decides *when* the window may be opened.
+    pub ready: ReadyConfig,
     /// Optional cross-platform enhancement: run through cmd /C or sh -c.
     pub shell: bool,
 }
@@ -188,7 +205,84 @@ impl Default for ServiceConfig {
             url_regex: default_url_regex(),
             url_fixed: String::new(),
             url_hook: HookConfig::default(),
+            ready: ReadyConfig::default(),
             shell: false,
+        }
+    }
+}
+
+/// 服务就绪判定（与 C# AnyTray 同名字段、同语义）。
+///
+/// URL 发现解决「打开哪个地址」，这里解决「什么时候可以打开」：进程刚起来、
+/// socket 还没 bind 时开窗，应用窗口没有地址栏可刷新，用户只能看到错误页。
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct ReadyConfig {
+    /// Console | Port | Http | Delay | None
+    pub mode: String,
+    /// 就绪标记正则，任一命中即就绪；JSON 里可写字符串或字符串数组。
+    #[serde(default)]
+    pub regex: StringOrArray,
+    /// Http 模式的探测地址，可含 {Port}；留空用它 http://127.0.0.1:{Port}/
+    pub http_url: String,
+    pub timeout_ms: u64,
+    pub poll_interval_ms: u64,
+    pub delay_ms: u64,
+    /// Open | Warn | Stop
+    pub on_timeout: String,
+}
+
+impl Default for ReadyConfig {
+    fn default() -> Self {
+        Self {
+            mode: default_ready_mode(),
+            regex: StringOrArray::default(),
+            http_url: String::new(),
+            timeout_ms: default_ready_timeout(),
+            poll_interval_ms: default_poll_interval(),
+            delay_ms: default_delay(),
+            on_timeout: default_on_timeout(),
+        }
+    }
+}
+
+impl ReadyConfig {
+    pub fn patterns(&self) -> Vec<String> {
+        self.regex
+            .list()
+            .into_iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    }
+}
+
+/// 让 `Regex` 字段既能写 `"Regex": "Application started"` 也能写数组，
+/// 与 C# 的 StringOrArrayConverter 行为一致。
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum StringOrArray {
+    One(String),
+    Many(Vec<String>),
+}
+
+impl Default for StringOrArray {
+    fn default() -> Self {
+        StringOrArray::Many(Vec::new())
+    }
+}
+
+impl StringOrArray {
+    pub fn list(&self) -> Vec<String> {
+        match self {
+            StringOrArray::One(s) => {
+                if s.trim().is_empty() {
+                    Vec::new()
+                } else {
+                    vec![s.clone()]
+                }
+            }
+            StringOrArray::Many(items) => items.clone(),
         }
     }
 }
@@ -214,8 +308,14 @@ impl Default for HookConfig {
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct BrowserConfig {
-    /// EdgePwa | Default | None
+    /// App | Default | None（兼容旧值 EdgePwa，等价于 App + Kind=Edge）
     pub mode: String,
+    /// Edge | Chrome | Chromium | Brave | Vivaldi | Opera | Firefox | System | Custom，留空自动探测
+    pub kind: String,
+    /// Kind=Custom 时的浏览器 exe 完整路径
+    pub exe_path: String,
+    /// 独立 profile 的根目录，留空用 %LOCALAPPDATA%\rustanytray\Profiles
+    pub profile_dir: String,
     pub app_id: String,
     pub start_url: String,
     pub extra_args: String,
@@ -225,9 +325,24 @@ impl Default for BrowserConfig {
     fn default() -> Self {
         Self {
             mode: default_browser_mode(),
+            kind: String::new(),
+            exe_path: String::new(),
+            profile_dir: String::new(),
             app_id: String::new(),
             start_url: String::new(),
             extra_args: String::new(),
+        }
+    }
+}
+
+impl BrowserConfig {
+    /// 旧配置里的 EdgePwa / ChromePwa / ChromiumPwa 都视为「应用窗口 + 对应浏览器」。
+    pub fn legacy_kind(&self) -> Option<&'static str> {
+        match self.mode.trim().to_ascii_lowercase().as_str() {
+            "edgepwa" => Some("Edge"),
+            "chromepwa" => Some("Chrome"),
+            "chromiumpwa" => Some("Chromium"),
+            _ => None,
         }
     }
 }
@@ -283,8 +398,35 @@ impl TrayConfig {
             }
         }
         let mode = self.app.browser.mode.trim().to_ascii_lowercase();
-        if !matches!(mode.as_str(), "edge" | "pwa" | "edgepwa" | "default" | "none") {
-            bail!("Browser.Mode 必须是 EdgePwa / Default / None，当前为 {:?}", self.app.browser.mode);
+        if !matches!(
+            mode.as_str(),
+            "app"
+                | "edgepwa"
+                | "chromepwa"
+                | "chromiumpwa"
+                | "pwa"
+                | "edge"
+                | "default"
+                | "none"
+        ) {
+            bail!(
+                "Browser.Mode 必须是 App / Default / None（兼容 EdgePwa 等旧值），当前为 {:?}",
+                self.app.browser.mode
+            );
+        }
+        let ready = self.app.service.ready.mode.trim().to_ascii_lowercase();
+        if !matches!(ready.as_str(), "console" | "port" | "http" | "delay" | "none") {
+            bail!(
+                "Service.Ready.Mode 必须是 Console / Port / Http / Delay / None，当前为 {:?}",
+                self.app.service.ready.mode
+            );
+        }
+        let policy = self.app.service.ready.on_timeout.trim().to_ascii_lowercase();
+        if !matches!(policy.as_str(), "open" | "warn" | "stop") {
+            bail!(
+                "Service.Ready.OnTimeout 必须是 Open / Warn / Stop，当前为 {:?}",
+                self.app.service.ready.on_timeout
+            );
         }
         Ok(())
     }
@@ -314,8 +456,27 @@ impl TrayConfig {
         format!("{}{}", self.settings.edge_app_id_prefix, self.app.id)
     }
 
-    pub fn profile_dir(&self) -> PathBuf {
-        self.data_dir.join("Profiles").join(sanitize(&self.app_id()))
+    /// Root of per-browser profiles: `Browser.ProfileDir`, or
+    /// `%LOCALAPPDATA%\rustanytray\Profiles` (Linux/macOS: data dir) by default.
+    pub fn profile_root(&self) -> PathBuf {
+        let root = self.app.browser.profile_dir.trim();
+        if root.is_empty() {
+            dirs::data_local_dir()
+                .unwrap_or_else(std::env::temp_dir)
+                .join("rustanytray")
+                .join("Profiles")
+        } else {
+            self.resolve(root)
+        }
+    }
+
+    /// 每个浏览器一个独立 profile：`<root>/<AppId>-<浏览器名小写>`。
+    pub fn profile_dir_for(&self, browser: &str) -> PathBuf {
+        let dir = self
+            .profile_root()
+            .join(format!("{}-{}", sanitize(&self.app_id()), sanitize(browser).to_ascii_lowercase()));
+        // 配置里常用正斜杠；规整成平台原生分隔符，命令行里不出现混合分隔符
+        native_path(&dir)
     }
 
     pub fn log_dir(&self) -> PathBuf {
@@ -417,10 +578,25 @@ impl TrayConfig {
         "ScriptFile": "hooks/dsh_url.js",
         "Script": "",
         "TimeoutMs": 15000
+      },
+      "Ready": {
+        "Mode": "Console",
+        "Regex": [
+          "Now listening on:",
+          "Application started\\. Press Ctrl\\+C to shut down"
+        ],
+        "HttpUrl": "",
+        "TimeoutMs": 30000,
+        "PollIntervalMs": 250,
+        "DelayMs": 3000,
+        "OnTimeout": "Open"
       }
     },
     "Browser": {
-      "Mode": "EdgePwa",
+      "Mode": "App",
+      "Kind": "",
+      "ExePath": "",
+      "ProfileDir": "",
       "AppId": "",
       "StartUrl": "",
       "ExtraArgs": ""
@@ -434,8 +610,20 @@ impl TrayConfig {
     }
 }
 
-pub fn sanitize(s: &str) -> String {
-    let mut out = String::new();
+/// Windows 上把路径里的 `/` 统一成 `\`，让命令行和日志里不出现混合分隔符。
+pub fn native_path(p: &std::path::Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let text = p.to_string_lossy().replace('/', "\\");
+        return PathBuf::from(text);
+    }
+    #[cfg(not(windows))]
+    {
+        p.to_path_buf()
+    }
+}
+
+pub fn sanitize(s: &str) -> String {    let mut out = String::new();
     for c in s.chars() {
         if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
             out.push(c);
@@ -533,7 +721,7 @@ mod tests {
         assert_eq!(cfg.app.id, "demo");
         assert_eq!(cfg.app.service.port, 53080);
         assert_eq!(cfg.settings.edge_app_id_prefix, "anytray-");
-        assert_eq!(cfg.app.browser.mode, "EdgePwa");
+        assert_eq!(cfg.app.browser.mode, "App");
         assert!(cfg.settings.watch_config_file);
         let json = serde_json::to_string(&cfg).unwrap();
         assert!(json.contains("\"App\""));
