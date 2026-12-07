@@ -1,7 +1,7 @@
 namespace AnyTray.Models
 {
     /// <summary>
-    /// 根配置，对应 appsettings.json。
+    /// 根配置，对应与 exe 同名的 json（如 AnyTray.json）。
     /// 一个配置文件 = 一个 AnyTray 实例 = 一个 WebApp（winsw 风格）。
     /// </summary>
     public class TrayConfig
@@ -29,6 +29,34 @@ namespace AnyTray.Models
 
         /// <summary>配置文件变更后是否提示重启</summary>
         public bool WatchConfigFile { get; set; } = true;
+
+        /// <summary>日志设置（Serilog 文件输出）</summary>
+        public LogConfig Logging { get; set; } = new LogConfig();
+    }
+
+    /// <summary>
+    /// 日志设置：Serilog 文件输出，按大小滚动（默认单文件 3MB、最多保留 3 个）。
+    /// 服务进程的 stdout/stderr 也会逐行写入日志，方便后台排查。
+    /// </summary>
+    public class LogConfig
+    {
+        /// <summary>是否启用日志；关闭后所有日志调用静默丢弃</summary>
+        public bool Enabled { get; set; } = true;
+
+        /// <summary>最低日志级别：Verbose / Debug / Information / Warning / Error / Fatal</summary>
+        public string Level { get; set; } = "Information";
+
+        /// <summary>日志目录（相对配置文件目录或绝对路径）</summary>
+        public string Directory { get; set; } = "logs";
+
+        /// <summary>日志文件名；留空则用 App.Id + ".log"</summary>
+        public string FileName { get; set; } = "";
+
+        /// <summary>单个日志文件大小上限（MB），写满即滚动到新文件</summary>
+        public int FileSizeLimitMB { get; set; } = 3;
+
+        /// <summary>最多保留的日志文件个数（含当前文件），超出删除最旧的</summary>
+        public int RetainedFileCount { get; set; } = 3;
     }
 
     /// <summary>

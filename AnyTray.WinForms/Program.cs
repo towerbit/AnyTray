@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.IO.Pipes;
+using System.Reflection;
 using System.Threading;
 using System.Windows.Forms;
 using AnyTray.Models;
@@ -18,20 +19,37 @@ namespace AnyTray
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += OnThreadException;
+            AppDomain.CurrentDomain.UnhandledException += OnDomainException;
 
-            // 参数0：配置文件路径（留空则用 exe 同目录的 appsettings.json）
-            string configPath = (args != null && args.Length > 0) ? args[0] : "";
+            // 参数0：配置文件路径（带参数时保持原行为，含不存在时生成默认模板）
+            // 不带参数时：找 exe 同目录、与 exe 同名的 json（anytray.exe -> anytray.json，
+            // 改名为 abc.exe -> abc.json），找不到直接报错退出，不生成模板。
+            bool hasExplicitConfig = args != null && args.Length > 0 && !string.IsNullOrWhiteSpace(args[0]);
+            string configPath = hasExplicitConfig ? args[0] : ConfigService.GetExeConfigPath();
             TrayConfig cfg;
             try
             {
-                cfg = ConfigService.Load(configPath);
+                cfg = ConfigService.Load(configPath, createDefaultIfMissing: hasExplicitConfig);
             }
             catch (Exception ex)
             {
+                // 配置都读不到时也要留痕：按默认日志设置写到 exe 目录 logs 下
+                LogService.InitFallback(
+                    Path.GetFileNameWithoutExtension(Application.ExecutablePath),
+                    AppDomain.CurrentDomain.BaseDirectory);
+                LogService.Error(ex, "加载配置失败：" + configPath);
                 MessageBox.Show(ex.Message, "AnyTray 配置错误",
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
+                LogService.Shutdown();
                 return;
             }
+
+            LogService.Init(cfg);
+            LogService.Info("AnyTray 启动，版本 " + GetVersion() + "，配置：" + ConfigService.ConfigPath);
+            if (hasExplicitConfig)
+                LogService.Debug("命令行指定配置：" + configPath);
 
             string mutexName = ConfigService.GetMutexName(cfg);
             string pipeName = ConfigService.GetPipeName(cfg);
@@ -39,11 +57,44 @@ namespace AnyTray
             // 同一配置（同一 App.Id）的第二实例：通知已运行实例开窗后退出
             if (!AcquireSingleInstance(mutexName))
             {
+                LogService.Info("已有实例在运行（互斥体 " + mutexName + "），转发开窗请求后退出");
                 SendOpenRequest(pipeName);
+                LogService.Shutdown();
                 return;
             }
 
-            Application.Run(new AnyTrayApp(cfg));
+            try
+            {
+                Application.Run(new AnyTrayApp(cfg));
+            }
+            catch (Exception ex)
+            {
+                LogService.Error(ex, "主循环异常退出");
+                MessageBox.Show(ex.Message, "AnyTray 运行错误",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                LogService.Info("AnyTray 退出");
+                LogService.Shutdown();
+            }
+        }
+
+        private static string GetVersion()
+        {
+            try { return Assembly.GetExecutingAssembly().GetName().Version.ToString(); }
+            catch { return "unknown"; }
+        }
+
+        private static void OnThreadException(object sender, ThreadExceptionEventArgs e)
+        {
+            LogService.Error(e.Exception, "未处理的界面线程异常");
+        }
+
+        private static void OnDomainException(object sender, UnhandledExceptionEventArgs e)
+        {
+            LogService.Error(e.ExceptionObject as Exception, "未处理的应用程序域异常");
+            LogService.Shutdown();
         }
 
         private static bool AcquireSingleInstance(string name)
@@ -76,7 +127,10 @@ namespace AnyTray
                     }
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                LogService.Warn("通知已运行实例开窗失败：" + ex.Message);
+            }
         }
     }
 }

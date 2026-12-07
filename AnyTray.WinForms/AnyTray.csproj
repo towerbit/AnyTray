@@ -7,6 +7,9 @@
 		<StartupObject>AnyTray.Program</StartupObject>
 		<UseWindowsForms>true</UseWindowsForms>
 
+		<!-- exe 资源图标：与 assets\icon.png 同步派生自同一张母版（tools\icongen.py） -->
+		<ApplicationIcon>assets\icon.ico</ApplicationIcon>
+
 		<!-- 多目标框架：与 DshTray 保持一致 -->
 		<TargetFrameworks>net8.0-windows;net10.0-windows;net462</TargetFrameworks>
 		<LangVersion>latest</LangVersion>
@@ -33,17 +36,19 @@
 		<PackageReference Include="System.Management" Version="10.0.12" />
 	</ItemGroup>
 
-	<!-- 全框架统一使用：Newtonsoft.Json 读配置，Jint 作为内嵌 JS 引擎 -->
+	<!-- 全框架统一使用：Newtonsoft.Json 读配置，Jint 作为内嵌 JS 引擎，Serilog 写日志 -->
 	<ItemGroup>
 		<PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
 		<PackageReference Include="Jint" Version="4.18.2" />
+		<PackageReference Include="Serilog" Version="2.12.0" />
+		<PackageReference Include="Serilog.Sinks.File" Version="5.0.0" />
 	</ItemGroup>
 
 	<ItemGroup>
-		<None Update="appsettings.json">
+		<None Update="AnyTray.json">
 			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
 		</None>
-		<None Update="dsh.ico">
+		<None Update="assets\**\*">
 			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
 		</None>
 		<None Update="hooks\**\*">

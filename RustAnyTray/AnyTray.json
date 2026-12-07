@@ -4,12 +4,20 @@
     "PipeName": "",
     "EdgeAppIdPrefix": "anytray-",
     "BalloonTipMs": 3000,
-    "WatchConfigFile": true
+    "WatchConfigFile": true,
+    "Logging": {
+      "Enabled": true,
+      "Level": "Information",
+      "Directory": "logs",
+      "FileName": "",
+      "FileSizeLimitMB": 3,
+      "RetainedFileCount": 3
+    }
   },
   "App": {
     "Id": "dsh",
     "Name": "DeepSeek Harness",
-    "IconFile": "dsh.ico",
+    "IconFile": "assets/icon.png",
     "AutoStart": true,
     "Service": {
       "FileName": "cmd",

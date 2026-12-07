@@ -1,28 +1,46 @@
 using System;
 using System.IO;
+using System.Windows.Forms;
 using Newtonsoft.Json;
 using AnyTray.Models;
 
 namespace AnyTray.Services
 {
     /// <summary>
-    /// 加载 appsettings.json、校验配置、生成默认配置。
+    /// 加载配置文件、校验配置、生成默认配置。
     /// 一个配置文件对应一个实例，互斥体/管道名按 App.Id 派生以支持多实例并存。
+    /// 不带参数启动时使用与 exe 同名的 .json，且不会自动生成模板。
     /// </summary>
     public static class ConfigService
     {
         public static string ConfigPath { get; private set; } = "";
         public static string ConfigDir { get; private set; } = "";
 
-        public static TrayConfig Load(string explicitPath)
+        /// <summary>
+        /// 不带参数启动时使用的配置路径：exe 所在目录下与 exe 同名的 .json。
+        /// 例：anytray.exe -> anytray.json；改名为 abc.exe -> abc.json。
+        /// </summary>
+        public static string GetExeConfigPath()
+        {
+            string exePath = Application.ExecutablePath;
+            string dir = Path.GetDirectoryName(exePath) ?? AppDomain.CurrentDomain.BaseDirectory;
+            string name = Path.GetFileNameWithoutExtension(exePath);
+            return Path.Combine(dir, name + ".json");
+        }
+
+        /// <param name="explicitPath">显式指定的配置路径；为空则取与 exe 同名的 json</param>
+        /// <param name="createDefaultIfMissing">文件不存在时是否生成默认模板（仅带参数启动为 true，保持原行为）</param>
+        public static TrayConfig Load(string explicitPath, bool createDefaultIfMissing = true)
         {
             ConfigPath = !string.IsNullOrWhiteSpace(explicitPath)
                 ? Path.GetFullPath(explicitPath)
-                : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "appsettings.json");
+                : GetExeConfigPath();
             ConfigDir = Path.GetDirectoryName(ConfigPath) ?? AppDomain.CurrentDomain.BaseDirectory;
 
             if (!File.Exists(ConfigPath))
             {
+                if (!createDefaultIfMissing)
+                    throw new FileNotFoundException("未找到配置文件：" + ConfigPath);
                 var created = CreateDefault(ConfigPath);
                 throw new FileNotFoundException(
                     "未找到配置文件，已生成默认模板：" + ConfigPath + created);
@@ -81,6 +99,7 @@ namespace AnyTray.Services
         private static void Validate(TrayConfig cfg)
         {
             if (cfg.Settings == null) cfg.Settings = new TraySettings();
+            if (cfg.Settings.Logging == null) cfg.Settings.Logging = new LogConfig();
             if (cfg.App == null) cfg.App = new AppConfig();
             if (string.IsNullOrWhiteSpace(cfg.App.Id))
                 throw new InvalidDataException("应用 Id 不能为空。");
@@ -92,6 +111,7 @@ namespace AnyTray.Services
         private static string CreateDefault(string path)
         {
             var sample = new TrayConfig();
+            sample.Settings.Logging = new LogConfig();
             sample.App = new AppConfig
             {
                 Id = "dsh",

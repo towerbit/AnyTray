@@ -1,0 +1,33 @@
+[package]
+name = "rustanytray"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Cross-platform, config-driven WebApp tray launcher (Rust port of AnyTray)"
+license = "MIT"
+publish = false
+
+[features]
+default = []
+# Build with `cargo build --features console` to keep the console window on
+# Windows. Releases default to the GUI subsystem (no console flash).
+console = []
+
+[dependencies]
+anyhow = "1.0"
+boa_engine = { version = "0.22", default-features = false }
+ctrlc = "3.5"
+dirs = "7.0"
+fs2 = "0.4"
+png = "0.18"
+regex = "1.13"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tao = "0.37"
+tray-icon = "0.26"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+codegen-units = 1

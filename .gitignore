@@ -1,0 +1,21 @@
+# 统一仓库根级忽略规则；各工程目录下另有各自的 .gitignore
+
+# 构建产物
+bin/
+obj/
+target/
+logs/
+
+# Visual Studio / Rider
+.vs/
+.idea/
+*.user
+*.suo
+*.cache
+*.sln.docstates
+.vscode/
+
+# 运行期数据
+*.log
+*.lock
+*.port

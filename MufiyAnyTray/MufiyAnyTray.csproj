@@ -1,0 +1,51 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+		<OutputType>WinExe</OutputType>
+		<Nullable>enable</Nullable>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<LangVersion>latest</LangVersion>
+		<RootNamespace>MufiyAnyTray</RootNamespace>
+		<AssemblyName>MufiyAnyTray</AssemblyName>
+		<Version>1.0.0</Version>
+		<!-- exe 资源图标（Windows 的快捷方式 / 资源管理器只认 ico，裸 png 会显示空白）；
+		     与 assets\icon.png 同源，由 tools\icongen.py 派生，macOS 打包时再生成 icon.icns -->
+		<ApplicationIcon>assets\icon.ico</ApplicationIcon>
+		<!-- 跨平台运行期 TFM：Windows / Linux / macOS 一套产物。带 -windows 的 TFM 只服务 VS 设计器。 -->
+		<TargetFramework>net10.0</TargetFramework>
+		<SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
+		<!-- Mufiy 的 NativeWebView 包会捎带 WPF 版 WebView2 程序集，与 net10.0 的 WindowsBase 版本号不一致；
+		     本项目不走 WPF 分支，把这条引用冲突提示降级为消息，避免刷屏。 -->
+		<MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3277</MSBuildWarningsAsMessages>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<!-- Mufiy 框架本体 + 桌面平台适配 + 原生 WebView 内核 + 回退字体 -->
+		<PackageReference Include="Mufiy" Version="0.0.5-Beta1" />
+		<PackageReference Include="Mufiy.Platform.Desktop.Provider" Version="0.0.4" />
+		<PackageReference Include="Mufiy.Desktop.NativeWebView" Version="0.0.4" />
+		<PackageReference Include="Mufiy.Fonts" Version="*" />
+
+		<!-- 与 AnyTray 保持一致的配置格式与 Hook 脚本能力 -->
+		<PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+		<PackageReference Include="Jint" Version="4.18.2" />
+
+		<!-- 日志：单文件按大小滚动 -->
+		<PackageReference Include="Serilog" Version="4.1.0" />
+		<PackageReference Include="Serilog.Sinks.File" Version="6.0.0" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<!-- 示例配置、图标、Hook 脚本随构建复制到输出目录 -->
+		<None Update="MufiyAnyTray.json">
+			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+		</None>
+		<None Update="assets\**\*">
+			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+		</None>
+		<None Update="hooks\**\*">
+			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+		</None>
+	</ItemGroup>
+
+</Project>

@@ -12,14 +12,16 @@
 dotnet build -c Release
 ```
 
-产物在 `bin\Release\<tfm>\`。net462 拷贝 `AnyTray.exe` + `appsettings.json` + 图标即可；net8/10 需要对应运行时。
+产物在 `bin\Release\<tfm>\`。net462 把整个输出目录一起拷贝（`AnyTray.exe` + 与 exe 同名的 json + 图标 + `Newtonsoft.Json.dll` / `Jint.dll` / `Serilog*.dll`）；net8/10 需要对应运行时。exe 改名时，配置文件也要同步改成同名（如 `abc.exe` 配 `abc.json`）。
 
 ## 运行（多实例）
 
-每个实例通过命令行参数指定自己的配置文件：
+不带参数时，读取 exe 所在目录下与 exe 同名的 json：`AnyTray.exe` 找 `AnyTray.json`，把 exe 改名为 `abc.exe` 就找 `abc.json`；找不到会报错退出，不会自动生成模板。
+
+带参数时通过第一个参数指定配置文件，行为与之前一致（文件不存在会生成默认模板再报错）：
 
 ```bash
-AnyTray.exe                          # 用 exe 同目录的 appsettings.json
+AnyTray.exe                          # 用 exe 同目录、与 exe 同名的 json
 AnyTray.exe D:\cfg\dsh.json          # 用指定配置
 AnyTray.exe D:\cfg\myapp.json        # 另一个实例，管另一个服务
 ```
@@ -28,7 +30,7 @@ AnyTray.exe D:\cfg\myapp.json        # 另一个实例，管另一个服务
 
 ## 配置
 
-配置文件 `appsettings.json` 与程序同目录，首次启动若不存在会自动生成模板。
+不带参数启动时，配置文件与程序同目录且必须与 exe 同名（如 `AnyTray.json`），不存在会报错退出；带参数启动时可指定任意路径，文件不存在会自动生成模板。
 
 ### 全局设置 `Settings`
 
@@ -39,6 +41,47 @@ AnyTray.exe D:\cfg\myapp.json        # 另一个实例，管另一个服务
 | `EdgeAppIdPrefix` | Edge PWA `--app-id` 前缀 | `anytray-` |
 | `BalloonTipMs` | 气泡提示时长（毫秒） | `3000` |
 | `WatchConfigFile` | 配置文件变更时提示重新加载 | `true` |
+| `Logging` | 日志设置，见「日志」一节 | 见下文 |
+
+### 日志
+
+程序用 [Serilog](https://serilog.net/) 写文件日志，默认**单个文件 3MB，写满自动滚动，最多保留 3 个**（超出的最旧文件自动删除）。日志目录默认在配置文件目录下的 `logs`，文件名默认取 `App.Id`：
+
+```
+logs\dsh.log          # 当前文件
+logs\dsh_001.log      # 写满 3MB 后滚动出来的历史文件
+logs\dsh_002.log
+```
+
+后台服务的 **stdout / stderr 会逐行写进日志**（前缀 `[out]` / `[err]`），所以即使服务不弹控制台窗口，也能事后排查启动失败、端口占用、地址没解析出来之类的问题。除此之外还会记录：程序启动/退出、配置文件路径、服务启动命令与 PID、进程退出码、解析到的 URL、打开窗口/清缓存/重载配置等菜单动作、第二实例转发的开窗请求、未处理异常。
+
+`Logging` 字段：
+
+| 字段 | 说明 | 默认 |
+|---|---|---|
+| `Enabled` | 是否启用日志，关掉后所有日志调用静默丢弃 | `true` |
+| `Level` | 最低级别：`Verbose` / `Debug` / `Information` / `Warning` / `Error` / `Fatal` | `Information` |
+| `Directory` | 日志目录（相对配置文件目录或绝对路径） | `logs` |
+| `FileName` | 日志文件名；留空用 `App.Id` + `.log` | 空 |
+| `FileSizeLimitMB` | 单个文件大小上限（MB），写满即滚动 | `3` |
+| `RetainedFileCount` | 最多保留几个文件（含当前文件） | `3` |
+
+示例：
+
+```json
+"Settings": {
+  "Logging": {
+    "Enabled": true,
+    "Level": "Information",
+    "Directory": "logs",
+    "FileName": "",
+    "FileSizeLimitMB": 3,
+    "RetainedFileCount": 3
+  }
+}
+```
+
+配置都读不到时（比如无参启动找不到同名 json），会按默认设置先写一份日志到 `exe 目录\logs\` 再弹错误框，方便查原因。
 
 ### 应用 `App`（单个）
 
@@ -46,7 +89,7 @@ AnyTray.exe D:\cfg\myapp.json        # 另一个实例，管另一个服务
 |---|---|
 | `Id` | 唯一标识，用于生成实例隔离名与 app-id |
 | `Name` | 托盘菜单标题与气泡标题 |
-| `IconFile` | ico 路径（相对配置文件目录或绝对路径），托盘与气泡共用；留空用系统默认图标 |
+| `IconFile` | 图标路径（相对配置文件目录或绝对路径），**png 或 ico 都行**，托盘与气泡共用；留空用 exe 自带图标 |
 | `AutoStart` | 启动时自动启动服务并打开界面 |
 
 `Service` —— 后台服务：
@@ -125,13 +168,27 @@ AnyTray.exe D:\cfg\myapp.json        # 另一个实例，管另一个服务
 
 ### 图标
 
-程序不嵌入任何 ico 资源。`App.IconFile` 指定的 ico 文件（相对配置文件目录，或绝对路径）同时用作托盘图标和气泡提示图标；未指定或文件不存在时回退系统默认图标。气泡图标通过 Shell_NotifyIcon 的 `hBalloonIcon` 实现，若系统 API 不可用则自动降级为系统 Info 图标。注意：Vista 之后系统忽略气泡超时设置，实际显示时长由系统决定。
+源资产只有一张 `assets/icon.png`（1024×1024，带透明通道），其它格式都从它派生 —— Windows 的 exe 资源、`.lnk` 快捷方式、托盘只认图标资源（`.ico` 或 PE 里的 `RT_GROUP_ICON`），裸 png 会显示成空白图标。
+
+- `App.IconFile` 可以写 `.png` 也可以写 `.ico`。写 png 时程序现场把它转成 ICO（16/20/24/32/40/48/64/128/256 九档，全部 32bpp DIB 帧，不用 PNG 压缩帧，`System.Drawing.Icon` 与资源管理器都能安全读取），并在 png 旁边留一份同名 `.ico` 供你做快捷方式；配置目录只读（如装在 Program Files）时只用内存图标，不影响托盘。
+- exe 自身图标来自 `assets/icon.ico`（csproj 的 `ApplicationIcon`），所以 `IconFile` 留空、或指定的文件不存在时，回退顺序是：exe 内嵌图标 → `SystemIcons.Application`。
+- 改图只需替换 `assets/icon.png`，再重新派生各平台格式：
+
+```bash
+python ../tools/icongen.py ico assets/icon.png    # -> assets/icon.ico
+python ../tools/icongen.py art assets/icon.png    # 不想用占位图时重画母版
+```
+
+仓库里已提交 `icon.ico`，正常构建不需要 Python。
+
+气泡图标通过 Shell_NotifyIcon 的 `hBalloonIcon` 实现，若系统 API 不可用则自动降级为系统 Info 图标。注意：Vista 之后系统忽略气泡超时设置，实际显示时长由系统决定。
 
 ## 与 DshTray 的区别
 
 - winsw 风格单应用模型：一个实例一个 WebApp，托盘图标/名称可配，多实例并存
 - 命令、端口、URL 正则、浏览器模式全部可配
-- URL 发现支持 Console / Fixed / None 三种
+- URL 发现支持 Console / Hook / Fixed / None 四种
+- 加了 Serilog 文件日志：服务 stdout/stderr 逐行落盘，单文件 3MB、保留 3 个
 - 保留 DshTray 的关键经验：静态持有互斥体防 GC、命名管道通知开窗、按端口找 PID 停 node、Edge 独立 profile + app-id 精确关窗、stderr 排空防阻塞
 
 ## 许可

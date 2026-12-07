@@ -1,0 +1,39 @@
+{
+  "Settings": {
+    "MutexName": "",
+    "PipeName": "",
+    "EdgeAppIdPrefix": "anytray-",
+    "BalloonTipMs": 3000,
+    "WatchConfigFile": true,
+    "Logging": {
+      "Enabled": true,
+      "Level": "Information",
+      "Directory": "logs",
+      "FileName": "",
+      "FileSizeLimitMB": 3,
+      "RetainedFileCount": 3
+    }
+  },
+  "App": {
+    "Id": "dsh",
+    "Name": "DeepSeek Harness",
+    "IconFile": "assets/icon.png",
+    "AutoStart": true,
+    "Service": {
+      "FileName": "node",
+      "Arguments": "web.js --no-open --port {Port}",
+      "WorkingDirectory": "",
+      "CreateNoWindow": true,
+      "Port": 53080,
+      "UrlSource": "Console",
+      "UrlRegex": "http://127\\.0\\.0\\.1:[^\\s]+\\?token=[^\\s]+",
+      "UrlFixed": ""
+    },
+    "Browser": {
+      "Mode": "Embedded",
+      "AppId": "",
+      "StartUrl": "",
+      "ExtraArgs": ""
+    }
+  }
+}
